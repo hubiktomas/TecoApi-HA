@@ -1,8 +1,10 @@
 {
   "domain": "tecoapi",
   "name": "TecoApi",
+  "categories": ["hubs_protocols.building_automation"],
   "codeowners": ["@hubiktomas"],
   "config_flow": true,
+  "dependencies": ["file_upload"],
   "documentation": "https://github.com/hubiktomas/TecoApi-HA",
   "integration_type": "hub",
   "iot_class": "local_polling",
