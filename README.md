@@ -1,9 +1,15 @@
-# TecoApi for Home Assistant (Tecomat Foxtrot & TC700 PLC)
+<p align="center">
+  <img src="https://raw.githubusercontent.com/hubiktomas/TecoApi-HA/master/custom_components/tecoapi/brand/icon.png" alt="TecoApi for Home Assistant" width="112" height="112">
+</p>
 
-[![Validate](https://github.com/hubiktomas/TecoApi-HA/actions/workflows/validate.yml/badge.svg)](https://github.com/hubiktomas/TecoApi-HA/actions/workflows/validate.yml)
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
-[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.12%2B-41BDF5.svg)](https://www.home-assistant.io/)
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
+<h1 align="center">TecoApi for Home Assistant (Tecomat Foxtrot &amp; TC700 PLC)</h1>
+
+<p align="center">
+  <a href="https://github.com/hubiktomas/TecoApi-HA/actions/workflows/validate.yml"><img src="https://github.com/hubiktomas/TecoApi-HA/actions/workflows/validate.yml/badge.svg" alt="Validate"></a>
+  <a href="https://github.com/hacs/integration"><img src="https://img.shields.io/badge/HACS-Custom-41BDF5.svg" alt="HACS Custom"></a>
+  <a href="https://www.home-assistant.io/"><img src="https://img.shields.io/badge/Home%20Assistant-2024.12%2B-41BDF5.svg" alt="Home Assistant"></a>
+  <a href="https://github.com/hubiktomas/TecoApi-HA/blob/master/LICENSE"><img src="https://img.shields.io/badge/License-AGPL_v3-blue.svg" alt="License: AGPL v3"></a>
+</p>
 
 Modern, high-performance **Home Assistant HACS Custom Integration** for **Teco Tecomat Foxtrot** (Foxtrot 1 `CP-1xxx`, Foxtrot 2 `CP-2000` / `CP-2xxx`) and **TC700** (`CP-7004` / `CP-7007`) PLCs over the native **TecoApi** HTTP/JSON REST interface (Tecomat spec **TXV 005 37**, tested on **CP-2000 / TecoApi v1.0.2**), bundled with a universal **Mosaic Structured Text (`.ST`) class library** ([`plc_library/`](plc_library/README.md)) for **CIB bus** modules (`C-RC-0003R`, `C-IR-0203M`, `C-IT-0200S`, `C-JC-0201B`, `C-HC-0201FE`), blinds/jalousies, underfloor heating & heat-pump flow management, and **Jablotron JA-100** alarm panels.
 
