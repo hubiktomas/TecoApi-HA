@@ -1,0 +1,25 @@
+# Contributing to TecoApi for Home Assistant
+
+Contributions, bug reports, and improvements for both the Home Assistant integration (`custom_components/tecoapi/`) and the companion Mosaic ST library (`plc_library/`) are welcome!
+
+## Local Development
+
+The test suite runs standalone with Python 3.12+ (no Home Assistant installation required):
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Run linting with [Ruff](https://docs.astral.sh/ruff/):
+
+```bash
+pip install ruff
+ruff check custom_components tests
+```
+
+## Guidelines
+
+- Keep all Mosaic `.ST` files in `plc_library/` **100% pure ASCII** so they import cleanly into both Windows-1250 and UTF-8 Mosaic projects.
+- Follow Tecomat **TXV 005 37** protocol limits (`GetObject` ≤ 512 variables & ≤ 256-char query string, `PutObject` JSON key ≤ 64 chars & no scientific notation, `TecoApi.pub` ≤ 128 KB).
+- Do not commit personal `TecoApi.pub`, `PSW.TXT`, PLC IPs, or hardware-specific wiring — keep everything in this repository universal.
+- Add or update unit tests in `tests/` for every bug fix or new feature.

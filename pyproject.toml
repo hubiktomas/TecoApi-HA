@@ -1,0 +1,53 @@
+[project]
+name = "tecoapi-ha"
+version = "2.0.0"
+description = "Modern Home Assistant HACS custom integration and Mosaic Structured Text library for Teco Tecomat Foxtrot (CP-1xxx / CP-2000) and TC700 PLCs via TecoApi."
+readme = "README.md"
+license = {text = "AGPL-3.0-only"}
+requires-python = ">=3.12"
+keywords = [
+    "home-assistant",
+    "hacs",
+    "tecomat",
+    "foxtrot",
+    "foxtrot-2",
+    "teco",
+    "tecoapi",
+    "cp-2000",
+    "cp-1000",
+    "tc700",
+    "mosaic",
+    "cib",
+    "plc",
+    "smart-home",
+    "home-automation",
+    "structured-text",
+    "jablotron",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: End Users/Desktop",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: GNU Affero General Public License v3 (AGPLv3)",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Home Automation",
+]
+
+[project.urls]
+Homepage = "https://github.com/hubiktomas/TecoApi-HA"
+Repository = "https://github.com/hubiktomas/TecoApi-HA"
+Issues = "https://github.com/hubiktomas/TecoApi-HA/issues"
+Changelog = "https://github.com/hubiktomas/TecoApi-HA/blob/master/CHANGELOG.md"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "ASYNC"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

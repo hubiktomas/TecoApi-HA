@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest an improvement or support for another Tecomat Foxtrot / Mosaic block
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: Describe the PLC hardware, Mosaic function block, or Home Assistant capability you would like supported.
+    validations:
+      required: true
+  - type: textarea
+    id: sample_json
+    attributes:
+      label: Sample TecoApi GetObject JSON (optional)
+      description: Paste an example JSON response from /TecoApi/GetObject?<yourObject>.
+      render: json

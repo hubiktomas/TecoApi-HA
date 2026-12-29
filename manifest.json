@@ -1,9 +1,0 @@
-{
-  "domain": "tecoapi",
-  "name": "TecoAPI",
-  "documentation": "https://github.com/jrojko/hass_tecoapi",
-  "requirements": [],
-  "dependencies": ["group"],
-  "codeowners": ["@jrojko"],
-  "version": "1.0.1"
-}

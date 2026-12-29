@@ -1,5 +1,46 @@
-*.pyc
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Testing & coverage
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
+.tox/
+.nox/
+
+# Linters & type checkers
+.ruff_cache/
+.mypy_cache/
+
+# Packaging / build artifacts
+build/
+dist/
+*.egg-info/
+
+# IDEs & editors
+.vscode/
+.idea/
 *.swp
-__pycache__
-env
-.mypy_cache
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Safety: prevent accidentally committing personal Tecomat Mosaic exports or credentials
+*.pub
+PSW.TXT
+*.lih
+*.bak
+personal/

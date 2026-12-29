@@ -1,0 +1,31 @@
+name: Bug report
+description: Report a bug in the TecoApi integration or Mosaic ST library
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the issue and expected behavior.
+    validations:
+      required: true
+  - type: input
+    id: ha_version
+    attributes:
+      label: Home Assistant version
+      placeholder: "e.g. 2026.1.0"
+    validations:
+      required: true
+  - type: input
+    id: plc_info
+    attributes:
+      label: Tecomat PLC model, firmware & TecoApi version
+      placeholder: "e.g. CP-2000, F2x v2.x, TecoApi v1.0.2"
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics / Logs (redacted)
+      description: Paste relevant Home Assistant logs or downloaded integration diagnostics (remove any personal IPs or credentials).
+      render: text

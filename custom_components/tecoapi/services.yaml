@@ -1,0 +1,71 @@
+get_object:
+  name: Get PLC object
+  description: Read a TecoApi object or variable directly from the PLC and return its value.
+  fields:
+    object:
+      name: Object path
+      description: Full dotted TecoApi variable or struct path.
+      required: true
+      example: "Main.lightLivingroom.apiOut"
+      selector:
+        text:
+    entry_id:
+      name: Config entry ID
+      description: Optional config entry ID when multiple Teco PLCs are configured.
+      required: false
+      selector:
+        text:
+
+put_object:
+  name: Put PLC object
+  description: Write a value to a TecoApi {PUBLIC_API} variable on the PLC.
+  fields:
+    object:
+      name: Object path
+      description: Full dotted TecoApi variable path.
+      required: true
+      example: "Main.crcLivingroom.apiRoomCO2"
+      selector:
+        text:
+    value:
+      name: Value
+      description: Value to write (boolean, number, or string).
+      required: true
+      example: 650
+      selector:
+        object:
+    entry_id:
+      name: Config entry ID
+      description: Optional config entry ID when multiple Teco PLCs are configured.
+      required: false
+      selector:
+        text:
+
+pulse_object:
+  name: Pulse PLC boolean
+  description: Write true to a self-resetting PLC command flag (e.g. apiLightToggle, apiUp).
+  fields:
+    object:
+      name: Object path
+      description: Full dotted TecoApi boolean command path.
+      required: true
+      example: "Main.lightLivingroom.apiLightToggle"
+      selector:
+        text:
+    entry_id:
+      name: Config entry ID
+      description: Optional config entry ID when multiple Teco PLCs are configured.
+      required: false
+      selector:
+        text:
+
+refresh:
+  name: Refresh all PLC data
+  description: Immediately refresh both fast and slow polling coordinators.
+  fields:
+    entry_id:
+      name: Config entry ID
+      description: Optional config entry ID when multiple Teco PLCs are configured.
+      required: false
+      selector:
+        text:

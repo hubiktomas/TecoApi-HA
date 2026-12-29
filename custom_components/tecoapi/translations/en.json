@@ -1,0 +1,99 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Tecomat PLC (TecoApi)",
+        "description": "Enter your Teco PLC IP address or TecoApi URL and credentials configured in Mosaic WebMaker. Digest authentication is recommended so your password is never sent in plaintext.",
+        "data": {
+          "resource": "PLC IP address or TecoApi URL",
+          "username": "Username",
+          "password": "Password",
+          "auth_type": "Authentication method (Basic or Digest)",
+          "verify_ssl": "Verify SSL certificate",
+          "timeout": "HTTP timeout (seconds)"
+        },
+        "data_description": {
+          "resource": "For example: 192.168.1.100 or http://192.168.1.100/TecoApi/ (do not include username:password in the URL)"
+        }
+      },
+      "objects": {
+        "title": "Import PLC Objects ({plc_name})",
+        "description": "{discovery_hint}",
+        "data": {
+          "pub_file": "Upload Mosaic SendRoot/TecoApi.pub file",
+          "pub_text": "Or paste TecoApi.pub content / custom manifest path / object paths"
+        },
+        "data_description": {
+          "pub_text": "Example: App.myManifest (custom fb_HAManifest), Main.lightLivingroom (one per line), or paste SendRoot/TecoApi.pub"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate TecoApi",
+        "description": "Update your TecoApi credentials configured in Mosaic WebMaker.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure TecoApi",
+        "description": "Update connection details, upgrade automatically to GetList / Main.haManifest (submit without a file), or upload a new SendRoot/TecoApi.pub after recompiling your Mosaic PLC project.",
+        "data": {
+          "resource": "PLC IP address or TecoApi URL",
+          "username": "Username",
+          "password": "New password (leave blank to keep current)",
+          "auth_type": "Authentication method (Basic or Digest)",
+          "verify_ssl": "Verify SSL certificate",
+          "timeout": "HTTP timeout (seconds)",
+          "pub_file": "Upload updated TecoApi.pub (optional)",
+          "pub_text": "Or paste updated TecoApi.pub / manifest path / object paths (optional)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Unable to connect to the Teco PLC. Check the IP/URL, network connectivity, and verify http://<PLC_IP>/TecoApi/GetInfo works in a browser.",
+      "invalid_auth": "Authentication failed (HTTP 401/403). Check your WebMaker TecoApi username/password and try switching between Digest and Basic authentication.",
+      "invalid_url": "Invalid PLC host or URL. Use http:// or https:// with a valid hostname/IP and do not embed credentials in the URL.",
+      "invalid_pub_file": "Could not read the uploaded TecoApi.pub file.",
+      "manifest_read_error": "The fb_HAManifest block was found on the PLC, but could not open TecoApi.pub. Check Mosaic Export/Send files settings and Main.haManifest.lastErr, or upload TecoApi.pub manually.",
+      "no_objects": "No valid PLC objects found. Upload SendRoot/TecoApi.pub, enter a valid fb_HAManifest path, or list at least one root object path.",
+      "objects_not_found": "None of the supplied objects could be read from the PLC. Verify exact case-sensitive Mosaic names (e.g. Main.lightLiving).",
+      "pub_file_too_big": "PLC reported TecoApi error 500.011 (TecoApi.pub exceeds Tecomat's hard 128 KB limit). Trim {PUBLIC_API} variables (e.g. use fb_HALocalButton for local switches) and recompile in Mosaic.",
+      "unknown": "Unexpected error occurred."
+    },
+    "abort": {
+      "already_configured": "This Tecomat PLC is already configured.",
+      "reauth_successful": "Re-authentication succeeded.",
+      "reconfigure_successful": "Reconfiguration succeeded.",
+      "wrong_device": "The connected PLC does not match the device configured for this entry."
+    }
+  },
+  "selector": {
+    "auth_type": {
+      "options": {
+        "basic": "Basic",
+        "digest": "Digest (recommended)"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "TecoApi Polling & Behavior",
+        "description": "Tune dual-tier polling intervals, batch sizing, button event entities, and position polarity.",
+        "data": {
+          "fast_scan_interval": "Fast poll interval (lights, switches, covers, PIR, alarm, buttons)",
+          "slow_scan_interval": "Slow poll interval (temperatures, humidity, heating valves, PLC diagnostics)",
+          "max_vars_per_batch": "Max leaf variables per GetObject batch",
+          "enable_buttons": "Create button Event entities (fb_HAButton click/press)",
+          "enable_button_triggers": "Create virtual Click / Long press Button triggers (apiClick / apiPress)",
+          "invert_cover_position": "Invert blind/cover position (0% on PLC = 100% open in HA)",
+          "invert_water_valve_position": "Invert water valve position (0% on PLC = 100% open in HA)"
+        },
+        "data_description": {
+          "max_vars_per_batch": "Foxtrot CP-2000: 350 recommended (hard limit 512). Foxtrot CP-1xxx / TC700: set to 100 (hard limit 128). Oversized batches auto-split automatically."
+        }
+      }
+    }
+  }
+}
