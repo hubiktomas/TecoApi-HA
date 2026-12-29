@@ -51,7 +51,7 @@
       }
     },
     "error": {
-      "cannot_connect": "Unable to connect to the Teco PLC. Check the IP/URL, network connectivity, and verify http://192.168.1.100/TecoApi/GetInfo works in a browser.",
+      "cannot_connect": "Unable to connect to the Teco PLC. Check the IP/URL, network connectivity, and verify http://YOUR-PLC-IP/TecoApi/GetInfo works in a browser.",
       "invalid_auth": "Authentication failed (HTTP 401/403). Check your WebMaker TecoApi username/password and try switching between Digest and Basic authentication.",
       "invalid_url": "Invalid PLC host or URL. Use http:// or https:// with a valid hostname/IP and do not embed credentials in the URL.",
       "invalid_pub_file": "Could not read the uploaded TecoApi.pub file.",
@@ -91,7 +91,7 @@
           "invert_water_valve_position": "Invert water valve position (0% on PLC = 100% open in HA)"
         },
         "data_description": {
-          "max_vars_per_batch": "Foxtrot CP-2000: 350 recommended (hard limit 512). Foxtrot CP-1xxx / TC700: set to 100 (hard limit 128). Oversized batches auto-split automatically."
+          "max_vars_per_batch": "Foxtrot CP-2xxx: 250 default (limit 256 or 512 depending on firmware). Foxtrot CP-1xxx / TC700: 100 recommended (limit 128). Automatically adapts and splits if exceeded."
         }
       }
     }

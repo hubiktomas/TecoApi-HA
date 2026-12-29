@@ -214,13 +214,51 @@ class TestTecoApiClient(unittest.IsolatedAsyncioTestCase):
             return _FakeResponse(200, json.dumps(tree))
 
         session = _FakeSession(handler)
-        client = TecoApiClient(session, "192.168.1.100", "user", "pass")
+        client = TecoApiClient(session, "192.168.1.100", "user", "pass", max_vars_per_batch=500)
 
         result = await client.async_get_objects(list(store.keys()))
         self.assertEqual(result, store)
         self.assertEqual(client.metrics.total_batch_splits, 1)
         self.assertEqual(client.learned_var_counts["Main.a"], 2)
         self.assertEqual(count_leaf_values(store["Main.a"]), 2)
+        # M1: dynamic runtime cap learned from "maximum is 512" -> lowered below 500 to 461
+        self.assertEqual(client._max_vars_per_batch, 461)
+
+    async def test_dynamic_batch_cap_adaptation_on_413_004(self) -> None:
+        """M1: CP-1xxx (128) or older CP-2xxx (256) 413.004 auto-lowers _max_vars_per_batch."""
+        store = {f"Main.o{i}": {f"v{j}": j for j in range(50)} for i in range(4)}
+
+        def handler(method: str, url: str, data: bytes | None, headers: dict) -> _FakeResponse:
+            req_paths = url.split("?", 1)[1].split("&")
+            if len(req_paths) * 50 > 128:
+                return _FakeResponse(
+                    413,
+                    json.dumps(
+                        {
+                            "error": {
+                                "code": "413.004",
+                                "message": "Too many variables (maximum is 128)",
+                            }
+                        }
+                    ),
+                )
+            tree: dict = {"Main": {}}
+            for p in req_paths:
+                tree["Main"][p.split(".", 1)[1]] = store[p]
+            return _FakeResponse(200, json.dumps(tree))
+
+        client = TecoApiClient(_FakeSession(handler), "192.168.1.100", max_vars_per_batch=250)
+        res1 = await client.async_get_objects(list(store.keys()))
+        self.assertEqual(res1, store)
+        # 128 - max(1, 128 // 10) = 116 -> fits 2 objects (100 vars) cleanly on next poll!
+        self.assertEqual(client._max_vars_per_batch, 116)
+        splits_after_first = client.metrics.total_batch_splits
+        self.assertGreaterEqual(splits_after_first, 1)
+
+        # Second poll uses learned var counts (50 each) + adapted cap (116) -> 0 new splits!
+        res2 = await client.async_get_objects(list(store.keys()))
+        self.assertEqual(res2, store)
+        self.assertEqual(client.metrics.total_batch_splits, splits_after_first)
 
     async def test_empty_get_list_returns_empty(self) -> None:
         session = _FakeSession(lambda m, u, d, h: _FakeResponse(200, ""))
@@ -295,8 +333,8 @@ class TestTecoApiClient(unittest.IsolatedAsyncioTestCase):
                     json.dumps(
                         {
                             "error": {
-                                "code": "400.018",
-                                "message": "Unknown object 'Main.deletedObj'",
+                                "code": "400.005",
+                                "message": "Variable 'Main.deletedObj' is not found",
                             }
                         }
                     ),
@@ -321,7 +359,7 @@ class TestTecoApiClient(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.metrics.total_batch_splits, splits_before)
 
     async def test_put_http_200_error_and_set_object_for_arrays(self) -> None:
-        from custom_components.tecoapi.api import TecoApiError
+        from custom_components.tecoapi.api import TecoApiError, TecoApiObjectNotFoundError
 
         calls: list[tuple[str, str]] = []
 
@@ -334,14 +372,28 @@ class TestTecoApiClient(unittest.IsolatedAsyncioTestCase):
                         {"error": {"code": "400.015", "message": "Wrong type"}}
                     ),
                 )
+            if data and b"badJson" in data:
+                return _FakeResponse(
+                    400,
+                    json.dumps(
+                        {"error": {"code": "400.009", "message": "JSON syntax error"}}
+                    ),
+                )
             return _FakeResponse(200, "")
 
         session = _FakeSession(handler)
         client = TecoApiClient(session, "192.168.1.100")
 
-        # HTTP 200 containing TecoApi JSON error MUST raise
-        with self.assertRaises(TecoApiError):
+        # M2: HTTP 200/400 write errors (400.015 / 400.009) raise plain TecoApiError
+        # (NOT TecoApiObjectNotFoundError) and never quarantine any read path
+        with self.assertRaises(TecoApiError) as cm_type:
             await client.async_put_object("Main.badType", 1.5)
+        self.assertNotIsInstance(cm_type.exception, TecoApiObjectNotFoundError)
+
+        with self.assertRaises(TecoApiError) as cm_json:
+            await client.async_put_object("Main.badJson", 1)
+        self.assertNotIsInstance(cm_json.exception, TecoApiObjectNotFoundError)
+        self.assertEqual(client._quarantined_objects, {})
 
         # Array element write uses GET SetObject per TXV 005 37 p. 31
         await client.async_put_object("Main.arr[2]", 42)
@@ -372,7 +424,14 @@ class TestTecoApiClient(unittest.IsolatedAsyncioTestCase):
             if "Main.tempMissing" in url and not missing_recovered:
                 return _FakeResponse(
                     400,
-                    json.dumps({"error": {"code": "400.018", "message": "Unknown object"}}),
+                    json.dumps(
+                        {
+                            "error": {
+                                "code": "400.005",
+                                "message": "Variable 'Main.tempMissing' is not found",
+                            }
+                        }
+                    ),
                 )
             requested = set(url.split("?", 1)[1].split("&")) if "?" in url else set()
             main_payload: dict[str, object] = {}
@@ -465,7 +524,14 @@ class TestTecoApiClient(unittest.IsolatedAsyncioTestCase):
             if "Main.missing" in url:
                 return _FakeResponse(
                     400,
-                    json.dumps({"error": {"code": "400.018", "message": "Unknown object"}}),
+                    json.dumps(
+                        {
+                            "error": {
+                                "code": "400.005",
+                                "message": "Variable 'Main.missing' is not found",
+                            }
+                        }
+                    ),
                 )
             if "Main.notManifest" in url:
                 return _FakeResponse(

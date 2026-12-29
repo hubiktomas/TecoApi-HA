@@ -1,0 +1,5 @@
+# Preserve platform-native text handling and Mosaic CRLF expectations for .ST files
+* text=auto
+*.ST text eol=crlf
+*.png binary
+*.jpg binary

@@ -46,8 +46,8 @@ flowchart LR
 ```
 
 - **Fast, PLC-friendly batched polling**:
-  - Packs multiple objects into `&`-delimited `GetObject` requests (`GET /TecoApi/GetObject?obj1&obj2&...`), respecting both the PLC variable cap (`413.004`, up to 512 on CP-2000) and the 256-character query string limit (`400.007`), automatically splitting batches on overflow.
-  - Quarantines missing/renamed objects (`400.xxx`) for 5 minutes with automatic recovery so one renamed PLC variable never stalls healthy batches.
+  - Packs multiple objects into `&`-delimited `GetObject` requests (`GET /TecoApi/GetObject?obj1&obj2&...`), respecting both the PLC variable cap (`413.004`: `128` on CP-1xxx/TC700, `256` or `512` on CP-2xxx depending on firmware — automatically learned and adapted on overflow) and the 256-character query string limit (`400.007`).
+  - Quarantines missing/renamed objects (`400.005`) for 5 minutes with automatic recovery so one renamed PLC variable never stalls healthy batches.
   - **Write priority + optimistic UI**: user commands preempt background polls, update the UI immediately, and run a targeted single-object verification read ~200 ms later.
   - Fully **TXV 005 37 compliant writes**: nested JSON `PutObject` (avoids the 64-char key limit `400.008`), fixed-point decimals (avoids scientific notation `400.009`), strict integer typing for `UINT`/`USINT` (`400.015`), ASCII string hygiene, and `SetObject` for single array-element writes.
   - Supports both **Basic** and **Digest** (RFC 2617 `auth` & `auth-int`, nonce reuse, automatic `401.020` stale-nonce retry) authentication.
@@ -59,21 +59,21 @@ flowchart LR
 ## Prerequisites
 
 ### 1. Home Assistant
-- **Home Assistant Core**: version **2024.12.0** or newer (Python 3.12+; tested on HA 2025.x / 2026.x).
+- **Home Assistant Core**: targets **2024.12.0** or newer (Python 3.12+; the bundled local integration brand icon renders natively on **Home Assistant 2026.3+**).
 - **HACS** *(recommended)*: for one-click installation and updates via Custom Repositories (manual installation into `custom_components/tecoapi` also works without HACS).
 
 ### 2. Tecomat PLC Hardware & Firmware
 
-| PLC Family | Supported Models | Firmware Requirement | `GetObject` Limit | Recommended HA Batch Setting |
+| PLC Family | Supported Models | Firmware & Hardware Requirements | `GetObject` Limit | Recommended HA Batch Setting |
 |---|---|---|---|---|
-| **Tecomat Foxtrot 2** | `CP-2000`, `CP-2004`, `CP-2005`, `CP-2007`, `CP-2067` (and variants) | Native TecoApi (tested on `F2x CP2000I v2.6.082` / `TecoApi v1.0.2`) | `512` vars | `350` *(default)* |
-| **Tecomat Foxtrot 1** | `CP-1000`, `CP-1004`, `CP-1006`, `CP-1008`, `CP-1014`, `CP-1016`, `CP-1018` | Firmware **v10.4+** with TecoApi enabled | `128` vars | `100` *(set in Options)* |
-| **Tecomat TC700** | `CP-7004`, `CP-7007` | Firmware **v10.4+** with TecoApi enabled | `128` vars | `100` *(set in Options)* |
+| **Tecomat Foxtrot 2** | All `CP-2xxx` central units (e.g. `CP-2000`; developed against `F2x CP2000I v2.6.082` / `TecoApi v1.0.2`) | Native TecoApi | `256` or `512` vars *(depends on firmware; auto-detected)* | `250` *(default; raise up to `512` on newer FW)* |
+| **Tecomat Foxtrot 1** | All `CP-1xxx` central units | Firmware **v10.4+** with TecoApi enabled **and SD card installed** | `128` vars | `100` *(auto-adapts or set in Options)* |
+| **Tecomat TC700** | `CP-7004`, `CP-7007` | Firmware **v10.4+** with TecoApi enabled **and SD card installed** | `128` vars | `100` *(auto-adapts or set in Options)* |
 
-Protocol reference: Tecomat documentation **TXV 005 37** (*TecoApi — JSON API for Tecomat PLC*).
+Protocol reference: Tecomat documentation **TXV 005 37** (*TecoApi — API for Tecomat PLC systems*).
 
 ### 3. Teco Mosaic IDE & WebMaker Project Setup
-- **Teco Mosaic IDE** with **WebMaker** enabled on your PLC project.
+- **Teco Mosaic IDE v2018.1 or newer** with **WebMaker** enabled on your PLC project (TXV 005 37).
 - At least one global or program variable annotated with the `{PUBLIC_API}` pragma (the integration works with **any** `{PUBLIC_API}` variables — using `plc_library/` is optional).
 - In Mosaic **Project Manager → Project Properties**, enable:
   - **Export files** (generates `SendRoot/TecoApi.pub`)
@@ -87,11 +87,11 @@ Protocol reference: Tecomat documentation **TXV 005 37** (*TecoApi — JSON API 
 ### 4. Optional Mosaic Libraries *(only if using [`plc_library/`](plc_library/README.md))*
 Import only the standard Tecomat libraries required by the blocks you choose:
 
-| Tecomat Library | Spec | Needed For |
+| Tecomat Library / Tool | Spec | Needed For |
 |---|---|---|
-| `FileLib` | TXV 003 33 | [`fb_HAManifest.ST`](plc_library/entities/fb_HAManifest.ST) (unlimited-size, password-protected auto-discovery when `GetList` overflows) |
+| `FileLib` | TXV 003 41 | [`fb_HAManifest.ST`](plc_library/entities/fb_HAManifest.ST) (unlimited-size, password-protected auto-discovery when `GetList` overflows) |
 | `iControlLib` | TXV 003 59 | [`fb_HAJalousie.ST`](plc_library/entities/fb_HAJalousie.ST), [`fb_HAJalousieController.ST`](plc_library/hardware/fb_HAJalousieController.ST), [`fb_HACJC0201B.ST`](plc_library/hardware/fb_HACJC0201B.ST) |
-| `CibLib` | TXV 003 44 | CIB hardware wrappers: `C-RC-0003R`, `C-IR-0203M`, `C-IT-0200S`, `C-HC-0201FE`, `C-JC-0201B` |
+| **Mosaic IOConfigurator** *(built-in)* | — | CIB hardware wrappers (`C-RC-0003R`, `C-IR-0203M`, `C-IT-0200S`, `C-HC-0201FE`, `C-JC-0201B`) — generates `TCIB_*_IN/OUT` structs automatically (no extra library required) |
 | `JablotronLib` + **`TXF 689 14`** license | TXV 003 86 | [`fb_HAJablotron.ST`](plc_library/hardware/fb_HAJablotron.ST) (without the `TXF 689 14` profile, Foxtrot stops Jablotron communication after 4 hours) |
 
 ### 5. Network & Pre-Flight Connectivity Check
@@ -143,7 +143,7 @@ Open **Settings → Devices & Services → TecoApi → Configure** anytime to tu
 |---|---:|---|---|
 | **Fast poll interval** | `2 s` | `1–60 s` | Polling interval for interactive & security objects (lights, switches, covers, water valves, PIR motion, alarm, buttons). |
 | **Slow poll interval** | `15 s` | `5–300 s` | Polling interval for telemetry & HVAC (temperatures, humidity, pressure, heating valves, Heating Manager, `GetInfo` diagnostics). |
-| **Max leaf variables per GetObject batch** | `350` | `50–512` | Upper bound per batched HTTP request (CP-2000 hard limit is `512`, CP-1xxx is `128`). Auto-splits if exceeded. |
+| **Max leaf variables per GetObject batch** | `250` | `50–512` | Upper bound per batched HTTP request (CP-2xxx limit is `256` or `512` depending on firmware; CP-1xxx/TC700 is `128`). Auto-splits and remembers lower PLC caps at runtime. |
 | **Create button Event entities** | `On` | `On / Off` | Creates HA `event` entities (`click` / `press`) for `fb_HAButton` objects using wrap-safe `USINT` counters (with PLC-reboot false-event suppression). |
 | **Create virtual Click / Long press Button triggers** | `On` | `On / Off` | Creates HA `button` entities that pulse `apiClick` / `apiPress` on `fb_HAButton` objects. Works independently of Event entities. |
 | **Invert blind/cover position** | `On` | `On / Off` | Maps Tecomat `fb_iJalousie` (`0%` = up/open, `100%` = down/closed) to Home Assistant (`100%` = open, `0%` = closed). |
@@ -342,10 +342,10 @@ Ready-to-import, pure-ASCII Mosaic Structured Text (`.ST`) classes organized in 
 | **`GetList` returns empty** (Step 2 appears) | CP-2000 `GetList` response buffer overflow (~1,000+ `{PUBLIC_API}` vars). | **Best**: add [`fb_HAManifest.ST`](plc_library/entities/fb_HAManifest.ST) (`haManifest : fb_HAManifest; haManifest();`) for password-protected unlimited auto-discovery + automatic HA reload on PLC upload. **Fallback**: upload `SendRoot/TecoApi.pub` in Step 2 or **Reconfigure**. |
 | **`500.011 Public file is too big`** | `SendRoot/TecoApi.pub` exceeded Tecomat's hard **128 KB** cap. | Replace local blind/display buttons with [`fb_HALocalButton.ST`](plc_library/entities/fb_HALocalButton.ST) (saves 7 vars / ~430 B per button) and use lean [`fb_HAJalousie.ST`](plc_library/entities/fb_HAJalousie.ST). Recompile in Mosaic and verify `SendRoot/TecoApi.pub` < 128 KB. |
 | **`Main.haManifest` found, `apiError = TRUE`** | `FileOpen` could not find `TecoApi.pub` in PLC flash. | Enable **Export files** + **Sending files to PLC** in Mosaic Project Manager, download to PLC, and check `Main.haManifest.lastErr` in Mosaic Watch (or upload `TecoApi.pub` manually). |
-| **`413.004 Too many variables`** | Batch exceeded PLC limit (`512` on CP-2000, `128` on CP-1xxx/TC700). | Integration auto-splits batches automatically. On **CP-1xxx / TC700**, open **Configure** and lower **Max leaf variables per GetObject batch** to `100`. If a single PLC struct exceeds 512 vars, split it into sub-objects. |
+| **`413.004 Too many variables`** | Batch exceeded PLC limit (`256` or `512` on CP-2xxx depending on FW; `128` on CP-1xxx/TC700). | Integration auto-splits batches and dynamically lowers its runtime cap to match the PLC's reported limit. On **CP-1xxx / TC700**, you can also set **Max leaf variables per GetObject batch** to `100` in **Configure**. If a single PLC struct exceeds the PLC limit, split it into sub-objects. |
 | **HTTP `401` / `403` (`401.020` / `401.023`)** | Credentials mismatch or Basic vs Digest mismatch in WebMaker. | Verify the TecoApi user/password in WebMaker and switch between **Digest** and **Basic** via **Reconfigure**. |
 | **`400.015` on `tecoapi.put_object`** | Float sent to a `UINT`/`USINT`/`INT` PLC variable (e.g. `10.0` instead of `10`). | Pass an integer (`10`) for integer PLC variables. Built-in HA entities enforce strict integer typing automatically. |
-| **Renamed a PLC variable** | Old path returns `400.018` (`Unknown object`). | Healthy batches keep updating (missing path is quarantined for 5 min). With `fb_HAManifest` / `GetList`, HA auto-reloads on the next `userProg.stamp` change; otherwise upload the fresh `TecoApi.pub` via **Reconfigure**. |
+| **Renamed a PLC variable** | Old path returns `400.005` (`Variable '...' is not found`). | Healthy batches keep updating (missing path is quarantined for 5 min). With `fb_HAManifest` / `GetList`, HA auto-reloads on the next `userProg.stamp` change; otherwise upload the fresh `TecoApi.pub` via **Reconfigure**. |
 | **Jablotron panel goes `Unavailable` after 4 h** | Missing Tecomat `TXF 689 14 AP JABLOTRON LICENCE` profile (or RS-485 fault). | Check `binary_sensor.*_panel_communication` and `alarm.errTxt` in Mosaic; install the `TXF 689 14` profile for continuous operation (**TXV 003 86 p. 4**). |
 | **Reduce HTTP payload size by ~30–40%** | TecoApi pretty-prints JSON by default. | On Foxtrot 2 FW v7.6+ (`SysLib` v5.3+), add `UNFORMATTED_API_JSON := true;` (`%S355.4`) in `prgMain.ST`. |
 
@@ -392,3 +392,5 @@ Copyright (C) 2026 Tomas Hubik
 This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) for full terms.
 
 Any fork, modification, or derivative work (including network/hosted services based on this code) **must remain open-source under the same AGPL-3.0 license** with full source code made freely available to all users. No one may take this code and close it into proprietary software.
+
+*Disclaimer: This is an independent community project and is not affiliated with or endorsed by Teco a.s.*

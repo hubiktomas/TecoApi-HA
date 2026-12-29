@@ -200,7 +200,7 @@ Writable settings (`apiSetTemp`, `apiHvacMode`, `apiSetPosition`, `apiBlockLatch
 
 Per Tecomat **TXV 005 37**:
 - `TecoApi.pub` has a hard maximum size of **128 KB** (error `500.011` if exceeded).
-- `GetObject` supports up to **512 elementary variables** (`413.004`) and **256 characters** in the query string (`400.007`).
+- `GetObject` supports up to **256 or 512 elementary variables** on Foxtrot CP-2xxx depending on firmware (**128** on CP-1xxx / TC700; error `413.004`) and **256 characters** in the query string (`400.007`).
 
 **How to keep your project fast and well under 128 KB:**
 1. Use **`fb_HALocalButton`** (0 `{PUBLIC_API}` vars) for wall switches that only control blinds/shutters or wall displays. Reserve `fb_HAButton` only for switches you want to automate or virtually click from HA.

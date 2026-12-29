@@ -46,13 +46,13 @@ class TestPubParsingAndDiscovery(unittest.TestCase):
 
         self.assertEqual(len(roots), 120)
         self.assertEqual(sum(counts.values()), 720)
-        self.assertTrue(all(c <= 350 for c in counts.values()))
+        self.assertTrue(all(c <= 250 for c in counts.values()))
 
-        # Verify batch packing obeys BOTH 350-var cap AND TXV 005 37's 256-char query limit
-        batches = plan_batches(roots, counts, max_vars=350, max_query_length=240)
+        # Verify batch packing obeys BOTH default 250-var cap AND TXV 005 37's 256-char query limit
+        batches = plan_batches(roots, counts, max_vars=250, max_query_length=240)
         self.assertGreaterEqual(len(batches), 3)
         for batch in batches:
-            self.assertLessEqual(sum(counts[p] for p in batch), 350)
+            self.assertLessEqual(sum(counts[p] for p in batch), 250)
             self.assertLessEqual(len("&".join(batch)), 240)
 
     def test_lean_cover_and_buttonless_crc0003r_discovery(self) -> None:

@@ -34,9 +34,12 @@ from .const import (
     ENDPOINT_PUT_OBJECT,
     ENDPOINT_SET_OBJECT,
     TECO_ERR_NAME_TOO_LONG,
+    TECO_ERR_NO_VAR_FOUND,
     TECO_ERR_PUB_TOO_BIG,
     TECO_ERR_TOO_MANY_VARS,
     TECO_ERR_TOO_MANY_VARS_REQ,
+    TECO_ERR_UNKNOWN_PARAM,
+    TECO_ERR_VAR_NOT_FOUND,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -44,6 +47,7 @@ _LOGGER = logging.getLogger(__name__)
 _ARRAY_PART_RE = re.compile(r"^(?P<name>[^\[]+)(?P<indices>(?:\[\d+(?:,\d+)*\])+)$")
 _INDEX_GROUP_RE = re.compile(r"\[(\d+(?:,\d+)*)\]")
 _DIGEST_PAIR_RE = re.compile(r'(\w+)=(?:"([^"]*)"|([^\s,]*))')
+_MAX_VARS_LIMIT_RE = re.compile(r"(?:maximum is|allowed:)\s*(\d+)", re.IGNORECASE)
 _MAX_MANIFEST_PAGES = 256  # ~983 KB ceiling (well above Tecomat's 128 KB TecoApi.pub limit)
 
 
@@ -61,6 +65,11 @@ class TecoApiAuthError(TecoApiError):
 
 class TecoApiTooManyVarsError(TecoApiError):
     """Raised when a GetObject batch exceeds the PLC variable or query length limit."""
+
+    def __init__(self, message: str, *, max_vars: int | None = None) -> None:
+        """Initialize with optional PLC-reported variable cap from 413.002/413.004."""
+        super().__init__(message)
+        self.max_vars = max_vars
 
 
 class TecoApiObjectNotFoundError(TecoApiError):
@@ -535,6 +544,7 @@ class TecoApiClient:
 
             if status in (413, 414):
                 self.metrics.total_errors += 1
+                self._check_teco_error_payload(text, status)
                 raise TecoApiTooManyVarsError(
                     f"Batch rejected by PLC (HTTP {status})"
                 )
@@ -586,12 +596,21 @@ class TecoApiClient:
                 code in (TECO_ERR_TOO_MANY_VARS, TECO_ERR_TOO_MANY_VARS_REQ, TECO_ERR_NAME_TOO_LONG)
                 or "too many variables" in lower_msg
             ):
-                raise TecoApiTooManyVarsError(f"TecoApi {code}: {message}")
+                reported_limit: int | None = None
+                if code in (TECO_ERR_TOO_MANY_VARS, TECO_ERR_TOO_MANY_VARS_REQ) or (
+                    "too many variables" in lower_msg
+                ):
+                    limit_match = _MAX_VARS_LIMIT_RE.search(message)
+                    if limit_match:
+                        reported_limit = int(limit_match.group(1))
+                raise TecoApiTooManyVarsError(
+                    f"TecoApi {code}: {message}", max_vars=reported_limit
+                )
             if (
-                code.startswith("400.")
+                code in (TECO_ERR_VAR_NOT_FOUND, TECO_ERR_NO_VAR_FOUND, TECO_ERR_UNKNOWN_PARAM)
                 or code.startswith("404.")
-                or "unknown" in lower_msg
                 or "not found" in lower_msg
+                or "unknown object" in lower_msg
             ):
                 raise TecoApiObjectNotFoundError(f"TecoApi {code}: {message}")
             raise TecoApiError(f"TecoApi {code}: {message}")
@@ -820,6 +839,16 @@ class TecoApiClient:
                 return payload, 1
             return {}, 1
         except TecoApiTooManyVarsError as err:
+            if err.max_vars is not None and err.max_vars > 0:
+                learned_cap = max(1, err.max_vars - max(1, err.max_vars // 10))
+                if learned_cap < self._max_vars_per_batch:
+                    _LOGGER.info(
+                        "PLC reported GetObject limit of %d variables; lowering batch cap from %d to %d",
+                        err.max_vars,
+                        self._max_vars_per_batch,
+                        learned_cap,
+                    )
+                    self._max_vars_per_batch = learned_cap
             if len(batch) <= 1:
                 _LOGGER.error(
                     "Single PLC object '%s' exceeded the PLC variable limit (%s). "
