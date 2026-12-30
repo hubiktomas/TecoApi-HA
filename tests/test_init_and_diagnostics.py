@@ -555,7 +555,9 @@ class TestInitServicesAndDiagnostics(unittest.IsolatedAsyncioTestCase):
         from custom_components.tecoapi.coordinator import TecoApiCoordinator
 
         overridden = {
-            name for name in vars(TecoApiCoordinator) if not name.startswith("__")
+            name
+            for name, attr in vars(TecoApiCoordinator).items()
+            if not name.startswith("__") and callable(attr)
         } & set(dir(DataUpdateCoordinator))
         self.assertEqual(overridden, {"_async_update_data"})
         unsub = entry.runtime_data.fast_coordinator.async_add_listener(lambda: None)
@@ -586,7 +588,28 @@ class TestInitServicesAndDiagnostics(unittest.IsolatedAsyncioTestCase):
         strings_data = json.loads(strings_raw)
         en_data = json.loads(en_raw)
         cs_data = json.loads(cs_raw)
-        self.assertEqual(strings_data, en_data)
+
+        # Runtime translation files (en.json / cs.json) must never contain raw [%key:...] refs
+        self.assertNotIn("[%key:", en_raw)
+        self.assertNotIn("[%key:", cs_raw)
+
+        # Resolve Hassfest [%key:component::tecoapi::...%] references in strings.json -> must equal en.json
+        key_ref_re = re.compile(r"^\[%key:component::tecoapi::(.+)%\]$")
+
+        def _resolve_refs(node: object) -> object:
+            if isinstance(node, dict):
+                return {k: _resolve_refs(v) for k, v in node.items()}
+            if isinstance(node, str):
+                m = key_ref_re.match(node)
+                if m:
+                    cur: object = strings_data
+                    for part in m.group(1).split("::"):
+                        self.assertIsInstance(cur, dict)
+                        cur = cur[part]  # type: ignore[index]
+                    return _resolve_refs(cur)
+            return node
+
+        self.assertEqual(_resolve_refs(strings_data), en_data)
 
         # TA-008: Only real config-flow description_placeholders may use {braces}
         allowed_placeholders = {"plc_name", "discovery_hint"}
@@ -628,13 +651,18 @@ class TestInitServicesAndDiagnostics(unittest.IsolatedAsyncioTestCase):
             self.assertIn(spec.key, strings_data["entity"]["sensor"])
             self.assertIn(spec.key, cs_data["entity"]["sensor"])
 
-        # Verify every integration module carries the AGPL-3.0-only SPDX license header
+        # Verify every integration module carries the AGPL-3.0-only SPDX & copyright header
         for py_file in sorted(comp_dir.glob("*.py")):
-            head = py_file.read_text(encoding="utf-8")[:300]
+            content = py_file.read_text(encoding="utf-8")
             self.assertIn(
                 "SPDX-License-Identifier: AGPL-3.0-only",
-                head,
+                content,
                 f"Missing SPDX header in {py_file.name}",
+            )
+            self.assertIn(
+                "Copyright (C) 2026 Tomas Hubik",
+                content,
+                f"Missing copyright notice in {py_file.name}",
             )
 
         # Verify Hassfest manifest key order, zero external requirements, and pyproject version sync

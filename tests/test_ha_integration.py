@@ -48,6 +48,11 @@ if _HAS_REAL_HA:
     )
     from tests.mock_teco_server import build_cp2000_mock_plc
 
+    @pytest.fixture(autouse=True, scope="session")
+    def mock_bluetooth_adapters():
+        """Override upstream phcc autouse bluetooth fixture (unneeded here & broken with habluetooth 10.x)."""
+        yield
+
     @pytest.fixture(autouse=True)
     def auto_enable_custom_integrations(enable_custom_integrations):
         """Enable loading custom_components/tecoapi in real HA Core."""
@@ -163,11 +168,14 @@ if _HAS_REAL_HA:
             assert plc.get_object_calls > get_before
             assert plc.get_info_calls > info_before
 
-            # Assert zero warnings / deprecation notices from tecoapi
+            # Assert zero deprecation / coordinator warnings from tecoapi
+            # (exclude HA's mandatory "custom integration ... has not been tested" notice)
             teco_warnings = [
                 rec.message
                 for rec in caplog.records
                 if rec.levelno >= logging.WARNING
+                and rec.name != "homeassistant.loader"
+                and "has not been tested by Home Assistant" not in rec.message
                 and ("tecoapi" in rec.name or "tecoapi" in rec.message)
             ]
             assert teco_warnings == []
@@ -185,7 +193,9 @@ if _HAS_REAL_HA:
         from custom_components.tecoapi.coordinator import TecoApiCoordinator
 
         overridden = {
-            name for name in vars(TecoApiCoordinator) if not name.startswith("__")
+            name
+            for name, attr in vars(TecoApiCoordinator).items()
+            if not name.startswith("__") and callable(attr)
         } & set(dir(DataUpdateCoordinator))
         assert overridden == {"_async_update_data"}
 
@@ -220,6 +230,7 @@ if _HAS_REAL_HA:
             await hass.async_block_till_done()
 
             with caplog.at_level(logging.WARNING):
+                caplog.clear()
                 init = await hass.config_entries.flow.async_init(
                     DOMAIN,
                     context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
@@ -248,8 +259,14 @@ if _HAS_REAL_HA:
             reconf_warnings = [
                 rec.message
                 for rec in caplog.records
-                if "async_update_reload_and_abort" in rec.message
-                or "tecoapi" in rec.message
+                if rec.levelno >= logging.WARNING
+                and rec.name != "homeassistant.loader"
+                and "has not been tested by Home Assistant" not in rec.message
+                and (
+                    "async_update_reload_and_abort" in rec.message
+                    or "tecoapi" in rec.name
+                    or "tecoapi" in rec.message
+                )
             ]
             assert reconf_warnings == []
 

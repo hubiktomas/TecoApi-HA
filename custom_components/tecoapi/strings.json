@@ -31,20 +31,20 @@
         "title": "Re-authenticate TecoApi",
         "description": "Update your TecoApi credentials configured in Mosaic WebMaker.",
         "data": {
-          "username": "Username",
-          "password": "Password"
+          "username": "[%key:component::tecoapi::config::step::user::data::username%]",
+          "password": "[%key:component::tecoapi::config::step::user::data::password%]"
         }
       },
       "reconfigure": {
         "title": "Reconfigure TecoApi",
         "description": "Update connection details, upgrade automatically to GetList / Main.haManifest (submit without a file), or upload a new SendRoot/TecoApi.pub after recompiling your Mosaic PLC project.",
         "data": {
-          "resource": "PLC IP address or TecoApi URL",
-          "username": "Username",
+          "resource": "[%key:component::tecoapi::config::step::user::data::resource%]",
+          "username": "[%key:component::tecoapi::config::step::user::data::username%]",
           "password": "New password (leave blank to keep current)",
-          "auth_type": "Authentication method (Basic or Digest)",
-          "verify_ssl": "Verify SSL certificate",
-          "timeout": "HTTP timeout (seconds)",
+          "auth_type": "[%key:component::tecoapi::config::step::user::data::auth_type%]",
+          "verify_ssl": "[%key:component::tecoapi::config::step::user::data::verify_ssl%]",
+          "timeout": "[%key:component::tecoapi::config::step::user::data::timeout%]",
           "pub_file": "Upload updated TecoApi.pub (optional)",
           "pub_text": "Or paste updated TecoApi.pub / manifest path / object paths (optional)"
         }

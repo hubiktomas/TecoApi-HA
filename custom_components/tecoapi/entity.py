@@ -18,8 +18,9 @@ from .const import DOMAIN
 from .coordinator import TecoApiConfigEntry, TecoApiCoordinator
 from .discovery import DeviceDescriptor, EntityDescriptor
 
-_SUPPORTS_VIA_DEVICE_ID = "via_device_id" in getattr(
-    DeviceInfo, "__dataclass_fields__", {}
+_SUPPORTS_VIA_DEVICE_ID = (
+    "via_device_id" in getattr(DeviceInfo, "__dataclass_fields__", {})
+    or "via_device_id" in getattr(DeviceInfo, "__annotations__", {})
 )
 
 
