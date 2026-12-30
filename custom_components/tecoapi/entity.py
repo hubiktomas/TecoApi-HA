@@ -1,10 +1,16 @@
-"""Base entity and DeviceInfo helpers for TecoApi."""
+"""Base entity and DeviceInfo helpers for TecoApi.
+
+Copyright (C) 2026 Tomas Hubik
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from homeassistant.const import EntityCategory
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -15,6 +21,19 @@ from .discovery import DeviceDescriptor, EntityDescriptor
 _SUPPORTS_VIA_DEVICE_ID = "via_device_id" in getattr(
     DeviceInfo, "__dataclass_fields__", {}
 )
+
+
+def validate_finite_float(value: Any, *, field_name: str = "value") -> float:
+    """Validate that a numeric write input is a finite float (reject NaN / Infinity)."""
+    if isinstance(value, bool):
+        raise ServiceValidationError(f"Invalid {field_name}: boolean is not a number")
+    try:
+        num = float(value)
+    except (TypeError, ValueError) as err:
+        raise ServiceValidationError(f"Invalid {field_name}: '{value}' is not a number") from err
+    if not math.isfinite(num):
+        raise ServiceValidationError(f"Invalid {field_name}: non-finite value '{value}' is not allowed")
+    return num
 
 
 def entry_stable_id(entry: TecoApiConfigEntry) -> str:
@@ -110,11 +129,17 @@ class TecoApiEntity(CoordinatorEntity[TecoApiCoordinator]):
 
     @property
     def available(self) -> bool:
-        """Return True if coordinator succeeded and this entity's object is present."""
+        """Return True if coordinator succeeded, object is present, and optional health flag is not False."""
         if not super().available:
             return False
-        return (
-            self.coordinator.get_value(self._descriptor.poll_path) is not None
+        if self.coordinator.get_value(self._descriptor.poll_path) is None:
+            return False
+        return not (
+            self._descriptor.availability_path is not None
+            and self.coordinator.get_value(
+                self._descriptor.poll_path, self._descriptor.availability_path
+            )
+            is False
         )
 
     def _get_object_dict(self, object_path: str) -> dict[str, Any] | None:

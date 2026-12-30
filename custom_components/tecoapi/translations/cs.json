@@ -59,7 +59,7 @@
       "no_objects": "Nebyly nalezeny žádné platné objekty PLC. Nahrajte SendRoot/TecoApi.pub, zadejte platnou cestu fb_HAManifest nebo alespoň jednu kořenovou cestu objektu.",
       "object_too_large": "Zadaný objekt PLC (např. samotné 'Main') překračuje limit proměnných pro jeden dotaz GetObject (TecoApi 413.004). Nahrajte SendRoot/TecoApi.pub, přidejte do PLC blok fb_HAManifest nebo uveďte jednotlivé podobjekty, např. Main.lightLiving.",
       "objects_not_found": "Žádný ze zadaných objektů se nepodařilo z PLC přečíst. Zkontrolujte přesné názvy z Mosaicu včetně velikosti písmen (např. Main.lightLiving).",
-      "pub_file_too_big": "PLC vrátilo chybu TecoApi 500.011 (soubor TecoApi.pub překročil pevný limit 128 KB). Omezte počet proměnných {PUBLIC_API} (např. použijte fb_HALocalButton pro lokální tlačítka) a znovu přeložte projekt v Mosaicu.",
+      "pub_file_too_big": "PLC vrátilo chybu TecoApi 500.011 (soubor TecoApi.pub překročil pevný limit 128 KB). Omezte počet proměnných PUBLIC_API (např. použijte fb_HALocalButton pro lokální tlačítka) a znovu přeložte projekt v Mosaicu.",
       "unknown": "Došlo k neočekávané chybě."
     },
     "abort": {
@@ -67,6 +67,31 @@
       "reauth_successful": "Opětovné ověření bylo úspěšné.",
       "reconfigure_successful": "Překonfigurování bylo úspěšné.",
       "wrong_device": "Připojené PLC neodpovídá zařízení nakonfigurovanému pro tuto položku."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "plc_mode": {
+        "name": "Režim PLC"
+      },
+      "plc_uptime": {
+        "name": "Doba běhu PLC"
+      },
+      "plc_user_program": {
+        "name": "Uživatelský program"
+      },
+      "plc_code_usage": {
+        "name": "Využití paměti kódu"
+      },
+      "plc_r_memory_usage": {
+        "name": "Využití paměti R"
+      },
+      "plc_retain_usage": {
+        "name": "Využití paměti Retain"
+      },
+      "plc_storage_free": {
+        "name": "Volné interní úložiště"
+      }
     }
   },
   "selector": {

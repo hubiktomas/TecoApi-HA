@@ -1,5 +1,8 @@
 name: Validate
 
+permissions:
+  contents: read
+
 on:
   push:
     branches:
@@ -16,18 +19,31 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.12", "3.13"]
+        python-version: ["3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install linter
-        run: pip install ruff
+      - name: Install linter & HTTP client
+        run: pip install ruff aiohttp
       - name: Run Ruff
         run: ruff check custom_components tests
       - name: Run unit tests & ST checks
         run: python -m unittest discover -s tests -v
+
+  ha-integration-tests:
+    name: Real Home Assistant Integration Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Install pytest-homeassistant-custom-component
+        run: pip install pytest-homeassistant-custom-component
+      - name: Run real HA integration tests
+        run: pytest tests/test_ha_integration.py -v
 
   hassfest:
     name: Hassfest

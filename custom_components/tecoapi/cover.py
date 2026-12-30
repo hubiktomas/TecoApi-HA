@@ -1,4 +1,8 @@
-"""Cover platform for TecoApi (fb_HAJalousie blinds, windows, canopies)."""
+"""Cover platform for TecoApi (fb_HAJalousie blinds, windows, canopies).
+
+Copyright (C) 2026 Tomas Hubik
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 
 from __future__ import annotations
 
@@ -6,7 +10,6 @@ from typing import Any
 
 from homeassistant.components.cover import (
     ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
@@ -16,7 +19,9 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import TecoApiConfigEntry
 from .discovery import CoverDescriptor
-from .entity import TecoApiEntity
+from .entity import TecoApiEntity, validate_finite_float
+
+PARALLEL_UPDATES = 0
 
 _COVER_CLASS_MAP: dict[str, CoverDeviceClass] = {
     "awning": CoverDeviceClass.AWNING,
@@ -100,9 +105,31 @@ class TecoApiCover(TecoApiEntity, CoverEntity):
             features |= CoverEntityFeature.OPEN_TILT | CoverEntityFeature.CLOSE_TILT
         if descriptor.has_set_position:
             features |= CoverEntityFeature.SET_POSITION
-        if descriptor.has_set_tilt_position:
-            features |= CoverEntityFeature.SET_TILT_POSITION
         self._attr_supported_features = features
+
+    @property
+    def _open_cmd_key(self) -> str:
+        return "apiUp" if self._invert_position else "apiDw"
+
+    @property
+    def _close_cmd_key(self) -> str:
+        return "apiDw" if self._invert_position else "apiUp"
+
+    @property
+    def _open_out_key(self) -> str:
+        return "apiOutUp" if self._invert_position else "apiOutDw"
+
+    @property
+    def _close_out_key(self) -> str:
+        return "apiOutDw" if self._invert_position else "apiOutUp"
+
+    @property
+    def _tilt_open_cmd_key(self) -> str:
+        return "apiRotUp" if self._invert_position else "apiRotDw"
+
+    @property
+    def _tilt_close_cmd_key(self) -> str:
+        return "apiRotDw" if self._invert_position else "apiRotUp"
 
     @property
     def current_cover_position(self) -> int | None:
@@ -119,36 +146,25 @@ class TecoApiCover(TecoApiEntity, CoverEntity):
 
     @property
     def is_opening(self) -> bool | None:
-        """Return True if the cover is currently moving up (opening)."""
+        """Return True if the cover is currently moving toward 100% open."""
         data = self._get_object_dict(self._cover.object_path)
         if data is None:
             return None
-        return bool(data.get("apiOutUp", False))
+        return bool(data.get(self._open_out_key, False))
 
     @property
     def is_closing(self) -> bool | None:
-        """Return True if the cover is currently moving down (closing)."""
+        """Return True if the cover is currently moving toward 0% closed."""
         data = self._get_object_dict(self._cover.object_path)
         if data is None:
             return None
-        return bool(data.get("apiOutDw", False))
+        return bool(data.get(self._close_out_key, False))
 
     @property
     def is_closed(self) -> bool | None:
-        """Return True if the cover is fully closed."""
-        data = self._get_object_dict(self._cover.object_path)
-        if data is None:
-            return None
-        closed_flag = "apiSigDw" if self._invert_position else "apiSigUp"
-        open_flag = "apiSigUp" if self._invert_position else "apiSigDw"
-        if data.get(closed_flag) is True:
-            return True
-        if data.get(open_flag) is True:
-            return False
+        """Return True if the cover is fully closed (position == 0)."""
         pos = self.current_cover_position
-        if pos is not None:
-            return pos == 0
-        return None
+        return pos == 0 if pos is not None else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
@@ -159,36 +175,31 @@ class TecoApiCover(TecoApiEntity, CoverEntity):
         attrs: dict[str, Any] = {"plc_object": self._cover.object_path}
         for src, dst in (
             ("apiSig", "running"),
-            ("apiSigUp", "limit_up"),
-            ("apiSigDw", "limit_down"),
             ("apiBlockLatched", "blocked"),
-            ("apiBlock", "blocked"),
-            ("apiUpDwTime", "travel_time"),
-            ("apiPd", "tilt_pulse"),
         ):
-            if src in data and dst not in attrs:
+            if src in data:
                 attrs[dst] = data[src]
         return attrs
 
     async def async_open_cover(self, **kwargs: Any) -> None:
-        """Open (raise) the cover."""
+        """Open the cover (moving toward HA 100%)."""
         await self.coordinator.async_write_and_refresh(
-            {f"{self._cover.object_path}.apiUp": True},
+            {f"{self._cover.object_path}.{self._open_cmd_key}": True},
             poll_path=self._cover.poll_path,
             optimistic={
-                f"{self._cover.object_path}.apiOutUp": True,
-                f"{self._cover.object_path}.apiOutDw": False,
+                f"{self._cover.object_path}.{self._open_out_key}": True,
+                f"{self._cover.object_path}.{self._close_out_key}": False,
             },
         )
 
     async def async_close_cover(self, **kwargs: Any) -> None:
-        """Close (lower) the cover."""
+        """Close the cover (moving toward HA 0%)."""
         await self.coordinator.async_write_and_refresh(
-            {f"{self._cover.object_path}.apiDw": True},
+            {f"{self._cover.object_path}.{self._close_cmd_key}": True},
             poll_path=self._cover.poll_path,
             optimistic={
-                f"{self._cover.object_path}.apiOutUp": False,
-                f"{self._cover.object_path}.apiOutDw": True,
+                f"{self._cover.object_path}.{self._open_out_key}": False,
+                f"{self._cover.object_path}.{self._close_out_key}": True,
             },
         )
 
@@ -204,32 +215,25 @@ class TecoApiCover(TecoApiEntity, CoverEntity):
         )
 
     async def async_open_cover_tilt(self, **kwargs: Any) -> None:
-        """Step-tilt slats open (rotate up)."""
+        """Step-tilt slats toward open."""
         await self.coordinator.async_write_and_refresh(
-            {f"{self._cover.object_path}.apiRotUp": True},
+            {f"{self._cover.object_path}.{self._tilt_open_cmd_key}": True},
             poll_path=self._cover.poll_path,
         )
 
     async def async_close_cover_tilt(self, **kwargs: Any) -> None:
-        """Step-tilt slats closed (rotate down)."""
+        """Step-tilt slats toward closed."""
         await self.coordinator.async_write_and_refresh(
-            {f"{self._cover.object_path}.apiRotDw": True},
+            {f"{self._cover.object_path}.{self._tilt_close_cmd_key}": True},
             poll_path=self._cover.poll_path,
         )
 
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move cover to a target position (when PLC exposes apiSetPosition)."""
-        position = int(kwargs[ATTR_POSITION])
+        validated = validate_finite_float(kwargs[ATTR_POSITION], field_name="position")
+        position = max(0, min(100, int(round(validated))))
         plc_pos = (100 - position) if self._invert_position else position
         await self.coordinator.async_write_and_refresh(
             {f"{self._cover.object_path}.apiSetPosition": plc_pos},
-            poll_path=self._cover.poll_path,
-        )
-
-    async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
-        """Set cover tilt position (when PLC exposes apiSetTiltPosition)."""
-        tilt = int(kwargs[ATTR_TILT_POSITION])
-        await self.coordinator.async_write_and_refresh(
-            {f"{self._cover.object_path}.apiSetTiltPosition": tilt},
             poll_path=self._cover.poll_path,
         )

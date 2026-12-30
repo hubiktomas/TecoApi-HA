@@ -1,4 +1,8 @@
-"""Valve platform for TecoApi (fb_HAWaterValve and fb_HAValve / C-HC-0201F-E)."""
+"""Valve platform for TecoApi (fb_HAWaterValve and fb_HAValve / C-HC-0201F-E).
+
+Copyright (C) 2026 Tomas Hubik
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 
 from __future__ import annotations
 
@@ -15,7 +19,9 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import API_CLASS_HEATING
 from .coordinator import TecoApiConfigEntry
 from .discovery import ValveDescriptor
-from .entity import TecoApiEntity
+from .entity import TecoApiEntity, validate_finite_float
+
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
@@ -112,19 +118,6 @@ class TecoApiWaterValve(TecoApiEntity, ValveEntity):
         return bool(data.get("apiOutClose", False))
 
     @property
-    def is_closed(self) -> bool | None:
-        """Return True if the water valve is closed."""
-        data = self._get_object_dict(self._valve.object_path)
-        if data is None:
-            return None
-        if data.get("apiSigClose") is True:
-            return True
-        if data.get("apiSigOpen") is True:
-            return False
-        pos = self.current_valve_position
-        return pos == 0 if pos is not None else None
-
-    @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Return extra telemetry for the water valve."""
         data = self._get_object_dict(self._valve.object_path)
@@ -207,12 +200,6 @@ class TecoApiHeatingValve(TecoApiEntity, ValveEntity):
         return max(0, min(100, pos))
 
     @property
-    def is_closed(self) -> bool | None:
-        """Return True if the heating valve is fully closed (0%)."""
-        pos = self.current_valve_position
-        return pos == 0 if pos is not None else None
-
-    @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Expose target setpoint and running flag."""
         data = self._get_object_dict(self._valve.object_path)
@@ -227,7 +214,8 @@ class TecoApiHeatingValve(TecoApiEntity, ValveEntity):
 
     async def async_set_valve_position(self, position: float) -> None:
         """Set target valve opening percentage (0..100)."""
-        clamped = float(max(0.0, min(100.0, position)))
+        validated = validate_finite_float(position, field_name="position")
+        clamped = float(max(0.0, min(100.0, validated)))
         await self.coordinator.async_write_and_refresh(
             {f"{self._valve.object_path}.apiSetPosition": clamped},
             poll_path=self._valve.poll_path,

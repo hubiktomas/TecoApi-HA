@@ -1,4 +1,8 @@
-"""Number platform for TecoApi (CRC0003R CO2 display & optional target temperature)."""
+"""Number platform for TecoApi (CRC0003R CO2 display & optional target temperature).
+
+Copyright (C) 2026 Tomas Hubik
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 
 from __future__ import annotations
 
@@ -10,7 +14,9 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import TecoApiConfigEntry
 from .discovery import NumberDescriptor
-from .entity import TecoApiEntity
+from .entity import TecoApiEntity, validate_finite_float
+
+PARALLEL_UPDATES = 0
 
 _NUMBER_CLASS_MAP: dict[str, NumberDeviceClass] = {
     "carbon_dioxide": NumberDeviceClass.CO2,
@@ -82,7 +88,8 @@ class TecoApiNumber(TecoApiEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         """Write a new clamped numeric value to the PLC (int for UINT/USINT, float for REAL)."""
-        clamped = max(self._num.min_value, min(self._num.max_value, float(value)))
+        validated = validate_finite_float(value, field_name="value")
+        clamped = max(self._num.min_value, min(self._num.max_value, validated))
         payload_val: int | float = (
             int(round(clamped)) if self._num.as_int else float(clamped)
         )

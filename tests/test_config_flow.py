@@ -615,6 +615,130 @@ class TestConfigFlow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rres["type"], "form")
         self.assertEqual(rres["errors"]["base"], "object_too_large")
 
+    async def test_defaults_single_reload_reauth_validate_only_and_url_ip_change(
+        self,
+    ) -> None:
+        """TA-009, TA-010, TA-018, TA-023: safe defaults, single reload, fast reauth, IP change."""
+        import asyncio
+
+        # TA-009: New entries default to Digest auth and verify_ssl=True
+        flow = self._make_flow()
+        with patch(
+            "custom_components.tecoapi.config_flow._async_validate_connection",
+            new=AsyncMock(
+                return_value=(
+                    "https://plc.local/TecoApi/",
+                    PLC_INFO,
+                    ["Main.lightLiving.apiOut"],
+                    None,
+                )
+            ),
+        ):
+            res_new = await flow.async_step_user({CONF_RESOURCE: "https://plc.local"})
+        self.assertEqual(res_new["type"], "create_entry")
+        self.assertEqual(res_new["data"][CONF_AUTH_TYPE], AUTH_TYPE_DIGEST)
+        self.assertIs(res_new["data"][CONF_VERIFY_SSL], True)
+
+        # TA-018 & TA-010: Reauth calls validate_only=True (1 GetInfo only) and triggers 1 reload
+        rflow = self._make_flow()
+        entry = ConfigEntry(
+            entry_id="e_reauth",
+            unique_id="00:11:22:33:44:55",
+            data={
+                CONF_RESOURCE: "http://192.168.1.100/TecoApi/",
+                CONF_USERNAME: "old",
+                CONF_PASSWORD: "oldpw",
+            },
+        )
+        # Attach update_listener just like async_setup_entry does on a loaded entry
+        entry.add_update_listener(
+            lambda hass, e: hass.config_entries.async_reload(e.entry_id)
+        )
+        rflow._reauth_entry = entry
+
+        # Unexpected exception during reauth -> errors["base"] == "unknown"
+        with patch(
+            "custom_components.tecoapi.config_flow._async_validate_connection",
+            new=AsyncMock(side_effect=RuntimeError("boom")),
+        ):
+            res_unk = await rflow.async_step_reauth_confirm(
+                {CONF_USERNAME: "u", CONF_PASSWORD: "p"}
+            )
+            self.assertEqual(res_unk["errors"]["base"], "unknown")
+
+        with (
+            patch(
+                "custom_components.tecoapi.config_flow.TecoApiClient.async_get_info",
+                new=AsyncMock(return_value=PLC_INFO),
+            ) as mock_info,
+            patch(
+                "custom_components.tecoapi.config_flow.TecoApiClient.async_get_list",
+                new=AsyncMock(return_value=[]),
+            ) as mock_list,
+            patch(
+                "custom_components.tecoapi.config_flow.TecoApiClient.async_get_manifest_pub",
+                new=AsyncMock(return_value=None),
+            ) as mock_man,
+        ):
+            res_ok = await rflow.async_step_reauth_confirm(
+                {CONF_USERNAME: "newu", CONF_PASSWORD: "newp"}
+            )
+        await asyncio.sleep(0)
+        self.assertEqual(res_ok["type"], "abort")
+        self.assertEqual(res_ok["reason"], "reauth_successful")
+        mock_info.assert_awaited_once()
+        mock_list.assert_not_awaited()
+        mock_man.assert_not_awaited()
+        # Exactly ONE reload via update_listener (no double reload!)
+        self.assertEqual(rflow.hass.config_entries.reloaded, ["e_reauth"])
+        self.assertEqual(rflow.hass.config_entries.scheduled_reloads, [])
+
+        # Unloaded entry (e.g. failed startup with ConfigEntryAuthFailed) schedules exactly 1 reload
+        rflow2 = self._make_flow()
+        entry_unloaded = ConfigEntry(
+            entry_id="e_reauth_unloaded",
+            unique_id="00:11:22:33:44:56",
+            data={CONF_RESOURCE: "http://192.168.1.100/TecoApi/"},
+        )
+        rflow2._reauth_entry = entry_unloaded
+        with patch(
+            "custom_components.tecoapi.config_flow.TecoApiClient.async_get_info",
+            new=AsyncMock(return_value=PLC_INFO),
+        ):
+            res_ok2 = await rflow2.async_step_reauth_confirm(
+                {CONF_USERNAME: "u", CONF_PASSWORD: "p"}
+            )
+        await asyncio.sleep(0)
+        self.assertEqual(res_ok2["reason"], "reauth_successful")
+        self.assertEqual(rflow2.hass.config_entries.reloaded, ["e_reauth_unloaded"])
+
+        # TA-023: URL-derived unique_id allows changing PLC IP in Reconfigure without wrong_device
+        ip_flow = self._make_flow()
+        url_entry = ConfigEntry(
+            entry_id="e_url_uid",
+            unique_id="http://192.168.1.100/tecoapi/",
+            data={
+                CONF_RESOURCE: "http://192.168.1.100/TecoApi/",
+                CONF_USERNAME: "u",
+                CONF_PASSWORD: "p",
+                CONF_OBJECT_ROOTS: ["Main.lightLiving"],
+            },
+        )
+        ip_flow._reconfigure_entry = url_entry
+        no_mac_info = {"plc": {"type": "CP1000"}}
+        with patch(
+            "custom_components.tecoapi.config_flow._async_validate_connection",
+            new=AsyncMock(
+                return_value=("http://192.168.1.200/TecoApi/", no_mac_info, [], None)
+            ),
+        ):
+            res_ip = await ip_flow.async_step_reconfigure(
+                {CONF_RESOURCE: "192.168.1.200", CONF_USERNAME: "u", CONF_PASSWORD: ""}
+            )
+        self.assertEqual(res_ip["type"], "abort")
+        self.assertEqual(res_ip["reason"], "reconfigure_successful")
+        self.assertEqual(url_entry.data[CONF_RESOURCE], "http://192.168.1.200/TecoApi/")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,8 @@
-"""Sensor platform for TecoApi (fb_HASensor*, CRC0003R, CHC0201FE, generic, PLC diagnostics)."""
+"""Sensor platform for TecoApi (fb_HASensor*, CRC0003R, CHC0201FE, generic, PLC diagnostics).
+
+Copyright (C) 2026 Tomas Hubik
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 
 from __future__ import annotations
 
@@ -34,6 +38,8 @@ except ImportError:
 from .coordinator import TecoApiConfigEntry, TecoApiCoordinator
 from .discovery import SensorDescriptor
 from .entity import TecoApiEntity, build_hub_device_info, entry_stable_id
+
+PARALLEL_UPDATES = 0
 
 _SENSOR_DEVICE_CLASS_MAP: dict[str, SensorDeviceClass] = {
     "temperature": SensorDeviceClass.TEMPERATURE,
@@ -279,7 +285,7 @@ class TecoApiPlcDiagnosticSensor(CoordinatorEntity[TecoApiCoordinator], SensorEn
         super().__init__(coordinator)
         self._spec = spec
         self._attr_unique_id = f"{entry_stable_id(entry)}_{spec.key}"
-        self._attr_name = spec.name
+        self._attr_translation_key = spec.key
         self._attr_native_unit_of_measurement = spec.unit
         self._attr_device_class = spec.device_class
         self._attr_state_class = spec.state_class

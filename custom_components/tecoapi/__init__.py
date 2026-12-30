@@ -7,6 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 from __future__ import annotations
 
 import logging
+import math
 import re
 from datetime import timedelta
 from typing import Any
@@ -18,6 +19,7 @@ from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
     HomeAssistantError,
+    ServiceValidationError,
 )
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
@@ -38,13 +40,13 @@ from .const import (
     CONF_INVERT_WATER_VALVE_POSITION,
     CONF_MANIFEST_PATH,
     CONF_MAX_VARS_PER_BATCH,
+    CONF_OBJECT_LEAVES,
     CONF_OBJECT_ROOTS,
     CONF_OBJECT_VAR_COUNTS,
     CONF_RESOURCE,
     CONF_SLOW_SCAN_INTERVAL,
     CONF_TIMEOUT,
     CONF_VERIFY_SSL,
-    DEFAULT_AUTH_TYPE,
     DEFAULT_ENABLE_BUTTON_TRIGGERS,
     DEFAULT_ENABLE_BUTTONS,
     DEFAULT_FAST_SCAN_INTERVAL,
@@ -54,10 +56,11 @@ from .const import (
     DEFAULT_MAX_VARS_PER_BATCH,
     DEFAULT_SLOW_SCAN_INTERVAL,
     DEFAULT_TIMEOUT,
-    DEFAULT_VERIFY_SSL,
     DISCOVERY_SOURCE_GETLIST,
     DISCOVERY_SOURCE_MANIFEST,
     DOMAIN,
+    LEGACY_DEFAULT_AUTH_TYPE,
+    LEGACY_DEFAULT_VERIFY_SSL,
     PLATFORMS,
     SERVICE_GET_OBJECT,
     SERVICE_PULSE_OBJECT,
@@ -65,25 +68,53 @@ from .const import (
     SERVICE_REFRESH,
 )
 from .coordinator import TecoApiConfigEntry, TecoApiCoordinator, TecoApiRuntimeData
-from .discovery import discover_entities, group_leaf_paths, parse_tecoapi_pub
+from .discovery import (
+    discover_entities,
+    group_leaf_paths_with_leaves,
+    parse_tecoapi_pub_with_leaves,
+)
 from .entity import entry_stable_id
 
 _LOGGER = logging.getLogger(__name__)
 _VALID_OBJECT_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\[\],]*$")
+_MAX_PUT_STRING_LEN = 255
 
 
 def _validate_object_path(raw: str) -> str:
     """Validate a TecoApi object path passed to a Home Assistant service call."""
     if not isinstance(raw, str) or any(ch in raw for ch in ("\r", "\n", "\t")):
-        raise HomeAssistantError(
+        raise ServiceValidationError(
             f"Invalid TecoApi object path '{raw}'. Control characters are not permitted."
         )
     cleaned = raw.strip()
     if not cleaned or not _VALID_OBJECT_PATH_RE.match(cleaned):
-        raise HomeAssistantError(
+        raise ServiceValidationError(
             f"Invalid TecoApi object path '{raw}'. Expected dotted PLC path such as 'Main.lightLiving.apiOut'"
         )
     return cleaned
+
+
+def _validate_put_value(val: Any) -> bool | int | float | str:
+    """Validate a scalar value passed to tecoapi.put_object (no null/containers/non-ASCII)."""
+    if val is None or not isinstance(val, (bool, int, float, str)):
+        raise ServiceValidationError(
+            f"Unsupported value type '{type(val).__name__}' for tecoapi.put_object; "
+            "expected a boolean, finite number, or ASCII string"
+        )
+    if isinstance(val, float) and not math.isfinite(val):
+        raise ServiceValidationError(
+            f"Non-finite numeric value '{val}' is not permitted for tecoapi.put_object"
+        )
+    if isinstance(val, str):
+        if len(val) > _MAX_PUT_STRING_LEN:
+            raise ServiceValidationError(
+                f"String value length ({len(val)}) exceeds the TecoApi 255-character limit"
+            )
+        if not val.isascii():
+            raise ServiceValidationError(
+                "Non-ASCII characters are not supported by Tecomat TecoApi string writes"
+            )
+    return val
 
 _SERVICE_GET_SCHEMA = vol.Schema(
     {
@@ -129,8 +160,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TecoApiConfigEntry) -> b
     resource: str = entry.data[CONF_RESOURCE]
     username: str | None = entry.data.get(CONF_USERNAME) or None
     password: str | None = entry.data.get(CONF_PASSWORD) or None
-    verify_ssl: bool = entry.data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL)
-    auth_type: str = entry.data.get(CONF_AUTH_TYPE, DEFAULT_AUTH_TYPE)
+    verify_ssl: bool = entry.data.get(CONF_VERIFY_SSL, LEGACY_DEFAULT_VERIFY_SSL)
+    auth_type: str = entry.data.get(CONF_AUTH_TYPE, LEGACY_DEFAULT_AUTH_TYPE)
     timeout: float = float(entry.data.get(CONF_TIMEOUT, DEFAULT_TIMEOUT))
     max_vars: int = int(opts.get(CONF_MAX_VARS_PER_BATCH, DEFAULT_MAX_VARS_PER_BATCH))
     fast_interval = timedelta(
@@ -166,6 +197,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: TecoApiConfigEntry) -> b
     var_counts: dict[str, int] = dict(entry.data.get(CONF_OBJECT_VAR_COUNTS) or {})
     if var_counts:
         client.seed_var_counts(var_counts)
+    stored_leaves = entry.data.get(CONF_OBJECT_LEAVES)
+    if isinstance(stored_leaves, dict) and stored_leaves:
+        client.seed_root_leaves(stored_leaves)
 
     # Fetch PLC info & discover all configured objects in one batched pass
     discovery_source = entry.data.get(CONF_DISCOVERY_SOURCE)
@@ -174,14 +208,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TecoApiConfigEntry) -> b
         plc_info = await client.async_get_info()
         object_roots: list[str] = list(entry.data.get(CONF_OBJECT_ROOTS) or [])
 
-        if not object_roots or discovery_source == DISCOVERY_SOURCE_GETLIST:
-            listed = await client.async_get_list()
-            if listed:
-                object_roots, listed_counts = group_leaf_paths(
-                    listed, max_vars_per_root=max_vars
-                )
-                client.seed_var_counts(listed_counts)
-        elif discovery_source == DISCOVERY_SOURCE_MANIFEST:
+        if discovery_source == DISCOVERY_SOURCE_MANIFEST:
             try:
                 manifest_pub = await client.async_get_manifest_pub(manifest_path)
             except TecoApiAuthError:
@@ -194,7 +221,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TecoApiConfigEntry) -> b
                 )
                 manifest_pub = None
             if manifest_pub:
-                m_roots, m_counts = parse_tecoapi_pub(
+                m_roots, m_counts, m_leaves = parse_tecoapi_pub_with_leaves(
                     manifest_pub, max_vars_per_root=max_vars
                 )
                 prefix = f"{manifest_path}."
@@ -205,9 +232,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: TecoApiConfigEntry) -> b
                 ]
                 allowed = set(m_roots)
                 m_counts = {k: v for k, v in m_counts.items() if k in allowed}
+                m_leaves = {k: v for k, v in m_leaves.items() if k in allowed}
                 if m_roots:
                     object_roots = m_roots
                     client.seed_var_counts(m_counts)
+                    client.seed_root_leaves(m_leaves)
+        elif not object_roots or discovery_source == DISCOVERY_SOURCE_GETLIST:
+            listed = await client.async_get_list()
+            if listed:
+                object_roots, listed_counts, listed_leaves = (
+                    group_leaf_paths_with_leaves(listed, max_vars_per_root=max_vars)
+                )
+                client.seed_var_counts(listed_counts)
+                client.seed_root_leaves(listed_leaves)
 
         initial_objects = (
             await client.async_get_objects(object_roots) if object_roots else {}
@@ -270,6 +307,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TecoApiConfigEntry) -> b
         initial_info=plc_info,
         auto_reload_on_prog_change=discovery_source
         in (DISCOVERY_SOURCE_GETLIST, DISCOVERY_SOURCE_MANIFEST),
+        on_plc_restart=fast_coordinator.mark_plc_restart,
     )
 
     # Pre-register PLC hub device so child sub-devices link via modern `via_device_id` (HA 2026.8+)
@@ -301,7 +339,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: TecoApiConfigEntry) -> b
         hub_device_id=hub_device.id,
     )
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except Exception:
+        fast_coordinator.async_cancel_pending_refreshes()
+        slow_coordinator.async_cancel_pending_refreshes()
+        raise
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     _async_register_services(hass)
     return True
@@ -332,7 +375,12 @@ def _resolve_entry(
         for entry in entries:
             if entry.entry_id == entry_id:
                 return entry
-        raise HomeAssistantError(f"TecoApi config entry '{entry_id}' not found")
+        raise ServiceValidationError(f"TecoApi config entry '{entry_id}' not found")
+    if len(entries) > 1:
+        available = ", ".join(f"{e.title} ({e.entry_id})" for e in entries)
+        raise ServiceValidationError(
+            f"Multiple TecoApi PLCs are configured; specify 'entry_id'. Loaded entries: {available}"
+        )
     return entries[0]
 
 
@@ -353,7 +401,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
     async def _handle_put_object(call: ServiceCall) -> None:
         entry = _resolve_entry(hass, call.data.get(ATTR_ENTRY_ID))
         obj = _validate_object_path(call.data[ATTR_OBJECT])
-        val = call.data[ATTR_VALUE]
+        val = _validate_put_value(call.data[ATTR_VALUE])
         try:
             await entry.runtime_data.client.async_put_object(obj, val)
         except TecoApiError as err:

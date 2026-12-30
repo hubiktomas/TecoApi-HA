@@ -1,4 +1,8 @@
-"""Switch platform for TecoApi (fb_HARelay, Jablotron PGs, generic bools)."""
+"""Switch platform for TecoApi (fb_HARelay, Jablotron PGs, generic bools).
+
+Copyright (C) 2026 Tomas Hubik
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 
 from __future__ import annotations
 
@@ -11,6 +15,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .coordinator import TecoApiConfigEntry
 from .discovery import SwitchDescriptor
 from .entity import TecoApiEntity
+
+PARALLEL_UPDATES = 0
 
 _SWITCH_CLASS_MAP: dict[str, SwitchDeviceClass] = {
     "outlet": SwitchDeviceClass.OUTLET,

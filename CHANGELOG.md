@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-30
+
+### Security & Safety
+- Defaulted new config entries to **Digest** authentication and **`verify_ssl = True`** for HTTPS connections (preserving legacy `Basic` / `verify_ssl = False` defaults for pre-v2.1.0 entries missing those keys).
+- Rejected `None`, non-scalar containers, non-finite floats (`NaN` / `±inf`), non-ASCII strings, and >255-character strings explicitly with `ServiceValidationError` / `ValueError` on `tecoapi.put_object`, `climate`, `number`, `valve`, and `cover` writes instead of silently dropping characters or sending invalid JSON.
+- Required explicit `entry_id` (with native Home Assistant `config_entry` selectors in `services.yaml`) whenever multiple Teco PLCs are configured so actions can never target the wrong hub.
+- Hardened `fb_HAJablotron.ST`: kept local `section1..5FloodIn` inputs updating continuously during RS-485 bus outages, cleared stale `_lastErr` on reconnect, and gated PG/section command writes on `_jab107.com_ok` so offline presses cannot queue up until reconnect.
+- Redacted `CONF_RESOURCE` (PLC IP/URL) alongside credentials, MAC, and serial number in downloadable Diagnostics.
+- Added least-privilege `permissions: contents: read` to `.github/workflows/validate.yml`.
+
+### Fixed
+- **HTTP wire & RFC 2617 Digest correctness**:
+  - Preserved literal array brackets (`[0]`, `[0,1]`) and percent-encoded `+` (`%2B`) on the wire via `yarl.URL(..., encoded=True)` so `GetObject` / `SetObject` match Tecomat TXV 005 37 and Digest `uri` matches the exact transmitted `request-target` byte-for-byte.
+  - Replaced deprecated `aiohttp.BasicAuth` with standard `Authorization: Basic ...` headers (zero `aiohttp 4.0` deprecation warnings).
+  - Decoded PLC HTTP responses tolerantly (`utf-8` → `cp1250` → replacement) so Czech / Central-European names and `0xB0` degree bytes never fail polling with `UnicodeDecodeError`.
+  - Sanitized JSON `NaN` / `Infinity` tokens to `None` (`parse_constant=lambda _: None`), preserved full fixed-point float precision via `Decimal`, distinguished HTTP `403.022` (auth failure) from non-auth `403` write rejections, rejected empty/non-dict HTTP 200 on `GetObject`, and allowed a PLC variable literally named `error`.
+- **Oversized single structs & array grouping**:
+  - Kept flat typed blocks (such as 150-variable `fb_HAJablotron` on 128-variable Foxtrot CP-1xxx / TC700 PLCs) intact under a single root and automatically fetched them via cached leaf batches on `413.004`; quarantined truly unsplit oversized roots at runtime instead of failing the entire coordinator tier every 2 s.
+  - Grouped indexed leaf arrays (`Main.arr[0]..[N]`, `Main.mat[0,0]..`) under their parent array root while keeping FB arrays (`Main.lights[0]`, `Main.lights[1]`) separate, and parsed manual comma-separated object lists without splitting multidimensional `[0,1]` indices.
+- **Coordinator, entities, config flow & translations**:
+  - Prevented stale in-flight poll snapshots from overwriting a fresh write when a write preempts a background poll; detected PLC reboots (`uptime_s` drop) and poll-outage recovery via `restart_epoch` to suppress spurious button wrap-around events on `fb_HAButton`.
+  - Gated all operational `fb_HAJablotron` entities (alarm sections, safety/fault sensors, peripherals, PG switches) on `apiComOk` during RS-485 outages while keeping diagnostic `apiComOk`/`apiCommErr` sensors available.
+  - Aligned `cover.py` open/close/tilt commands and motion flags with `invert_cover_position`, removed dead `is_closed` overrides on position-reporting valves, and removed obsolete pre-v2.0 legacy branches.
+  - Eliminated double reloads on Reauth/Reconfigure, validated Reauth with a single `GetInfo` probe, allowed IP changes on URL-derived `unique_id` entries, bounded client path caches, and removed stray `{PUBLIC_API}` placeholder braces from translation strings.
+
+### Changed
+- Added a strict, stateful TXV 005 37 HTTP PLC simulator (`tests/mock_teco_server.py`), zero-mock end-to-end loopback tests (`tests/test_wire_aiohttp.py`), and a real Home Assistant Core CI job (`tests/test_ha_integration.py` via `pytest-homeassistant-custom-component` on Python `3.14`); upgraded `tests/ha_stubs.py` with real `voluptuous` schema validation, added a `DataUpdateCoordinator` namespace-collision guard, replaced self-reimplementing Python ST tests in `tests/test_st_logic.py` with direct `.ST` source invariant checks, and expanded CI to Python `3.12–3.14`.
+- Added per-file `SPDX-License-Identifier: AGPL-3.0-only` headers across all integration modules, localized English & Czech `translation_key` entity names for all 7 PLC Hub Diagnostic sensors, declared `PARALLEL_UPDATES = 0` on all 11 entity platforms (Home Assistant Quality Scale), completed missing `VAR` declarations in `plc_library/examples/prgMain_heating_example.ST`, added CRLF `[*.ST]` rules to `.editorconfig`, updated `plc_library/REFERENCE.md`, and unified `README.md` (including a Lovelace dashboard snippet) and `CONTRIBUTING.md` with sister integration `JablotronFutura-HA`.
+
 ## [2.0.2] - 2026-12-30
 
 ### Fixed

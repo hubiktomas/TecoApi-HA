@@ -1,4 +1,8 @@
-"""Discovery & schema classification for Tecomat Foxtrot TecoApi objects."""
+"""Discovery & schema classification for Tecomat Foxtrot TecoApi objects.
+
+Copyright (C) 2026 Tomas Hubik
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 
 from __future__ import annotations
 
@@ -9,7 +13,6 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from .const import (
-    API_CLASS_BUTTON,
     API_CLASS_HEATING,
     API_CLASS_ILLUMINANCE,
     API_CLASS_MOTION,
@@ -39,6 +42,7 @@ _JABLO_PG_RE = re.compile(r"^apiPG(\d+)Status$")
 _JABLO_PERF_OPEN_RE = re.compile(r"^apiPerf(\d+)Open$")
 _JABLO_PERF_META_RE = re.compile(r"^apiPerf(\d+)(Enabled|Name|Class)$")
 _CAMEL_SPLIT_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+_TRAILING_INDEX_RE = re.compile(r"(?:\[\d+(?:,\d+)*\])+$")
 
 _FAST_BINARY_CLASSES = frozenset(
     {
@@ -102,10 +106,34 @@ def looks_like_pub_file(text: str) -> bool:
     return matches == 1
 
 
-def parse_tecoapi_pub(
-    text: str, *, max_vars_per_root: int = DEFAULT_MAX_VARS_PER_BATCH
-) -> tuple[list[str], dict[str, int]]:
-    """Parse a Mosaic TecoApi.pub file into pollable root object paths and leaf counts."""
+def _strip_trailing_index(segment: str) -> str:
+    """Strip trailing array subscript(s) like '[0]' or '[0,1]' from a path segment."""
+    return _TRAILING_INDEX_RE.sub("", segment)
+
+
+def _split_commas_outside_brackets(line: str) -> list[str]:
+    """Split a manual object line on commas outside '[...]' array indices."""
+    tokens: list[str] = []
+    current: list[str] = []
+    bracket_depth = 0
+    for ch in line:
+        if ch == "[":
+            bracket_depth += 1
+            current.append(ch)
+        elif ch == "]":
+            bracket_depth = max(0, bracket_depth - 1)
+            current.append(ch)
+        elif ch == "," and bracket_depth == 0:
+            tokens.append("".join(current))
+            current = []
+        else:
+            current.append(ch)
+    tokens.append("".join(current))
+    return tokens
+
+
+def extract_pub_leaf_paths(text: str) -> list[str]:
+    """Extract all leaf variable paths from a Mosaic TecoApi.pub file."""
     leaf_paths: list[str] = []
     for raw_line in text.splitlines():
         line = raw_line.strip()
@@ -114,43 +142,71 @@ def parse_tecoapi_pub(
         match = _PUB_LINE_RE.match(line)
         if match:
             leaf_paths.append(match.group("path"))
+    return leaf_paths
 
-    return group_leaf_paths(leaf_paths, max_vars_per_root=max_vars_per_root)
+
+def parse_tecoapi_pub_with_leaves(
+    text: str, *, max_vars_per_root: int = DEFAULT_MAX_VARS_PER_BATCH
+) -> tuple[list[str], dict[str, int], dict[str, list[str]]]:
+    """Parse TecoApi.pub into pollable root paths, leaf counts, and per-root leaf lists."""
+    return group_leaf_paths_with_leaves(
+        extract_pub_leaf_paths(text), max_vars_per_root=max_vars_per_root
+    )
 
 
-def group_leaf_paths(
+def parse_tecoapi_pub(
+    text: str, *, max_vars_per_root: int = DEFAULT_MAX_VARS_PER_BATCH
+) -> tuple[list[str], dict[str, int]]:
+    """Parse a Mosaic TecoApi.pub file into pollable root object paths and leaf counts."""
+    roots, counts, _ = parse_tecoapi_pub_with_leaves(
+        text, max_vars_per_root=max_vars_per_root
+    )
+    return roots, counts
+
+
+def group_leaf_paths_with_leaves(
     leaf_paths: Sequence[str],
     *,
     max_vars_per_root: int = DEFAULT_MAX_VARS_PER_BATCH,
-) -> tuple[list[str], dict[str, int]]:
-    """Group leaf variable paths into optimal pollable root objects."""
+) -> tuple[list[str], dict[str, int], dict[str, list[str]]]:
+    """Group leaf variable paths into optimal pollable roots while keeping flat FBs intact."""
     if not leaf_paths:
-        return [], {}
+        return [], {}, {}
 
     unique_leaves = list(dict.fromkeys(leaf_paths))
     roots: list[str] = []
     counts: dict[str, int] = {}
+    root_leaves: dict[str, list[str]] = {}
 
     def _split_group(paths: list[str], depth: int) -> None:
         buckets: dict[str, list[str]] = defaultdict(list)
         for path in paths:
             parts = path.split(".")
-            key = ".".join(parts[: min(depth, len(parts))])
+            if len(parts) <= depth:
+                # Leaf-level array elements (e.g. Main.arr[0], Main.mat[0,1]) group under Main.arr / Main.mat
+                base_parts = list(parts[:-1]) + [_strip_trailing_index(parts[-1])]
+                key = ".".join(base_parts)
+            else:
+                key = ".".join(parts[:depth])
             buckets[key].append(path)
 
         for key, group in buckets.items():
-            can_split_deeper = any(len(p.split(".")) > depth for p in group)
-            if len(group) > max_vars_per_root and can_split_deeper:
+            # Only split deeper into nested sub-objects (not individual scalar leaves of a flat FB
+            # such as 150-var fb_HAJablotron on a 128-var CP-1xxx — api.py fetches those via root_leaves).
+            can_split_sub_objects = any(len(p.split(".")) > depth + 1 for p in group)
+            if len(group) > max_vars_per_root and can_split_sub_objects:
                 _split_group(group, depth + 1)
             else:
                 roots.append(key)
                 counts[key] = len(group)
+                if len(group) > 1:
+                    root_leaves[key] = list(group)
 
     # Group per top-level scope independently so e.g. Main.* splits to depth 2
-    # even when standalone global scalars also exist alongside Main.
+    # even when standalone global scalars or global arrays also exist alongside Main.
     top_buckets: dict[str, list[str]] = defaultdict(list)
     for path in unique_leaves:
-        top_buckets[path.split(".", 1)[0]].append(path)
+        top_buckets[_strip_trailing_index(path.split(".", 1)[0])].append(path)
 
     for _prefix, group in top_buckets.items():
         has_sub_objects = any(len(p.split(".")) >= 2 for p in group)
@@ -159,6 +215,18 @@ def group_leaf_paths(
         else:
             _split_group(group, 1)
 
+    return roots, counts, root_leaves
+
+
+def group_leaf_paths(
+    leaf_paths: Sequence[str],
+    *,
+    max_vars_per_root: int = DEFAULT_MAX_VARS_PER_BATCH,
+) -> tuple[list[str], dict[str, int]]:
+    """Group leaf variable paths into optimal pollable root objects."""
+    roots, counts, _ = group_leaf_paths_with_leaves(
+        leaf_paths, max_vars_per_root=max_vars_per_root
+    )
     return roots, counts
 
 
@@ -172,7 +240,7 @@ def parse_manual_object_list(text: str) -> tuple[list[str], dict[str, int]]:
         line = raw_line.strip()
         if not line or line.startswith("#") or line.startswith(";"):
             continue
-        for token in line.split(","):
+        for token in _split_commas_outside_brackets(line):
             item = token.strip()
             if item and item not in roots:
                 roots.append(item)
@@ -201,6 +269,7 @@ class EntityDescriptor:
     device_key: str | None = None
     entity_category: str | None = None
     icon: str | None = None
+    availability_path: str | None = None
 
 
 @dataclass(slots=True)
@@ -216,7 +285,7 @@ class LightDescriptor(EntityDescriptor):
 
 @dataclass(slots=True)
 class SwitchDescriptor(EntityDescriptor):
-    """Descriptor for fb_HARelay, Jablotron PGs, cover block, or writable bool."""
+    """Descriptor for fb_HARelay, Jablotron PGs, cover block, or heating season switch."""
 
     object_path: str = ""
     state_key: str = "apiOut"
@@ -234,7 +303,6 @@ class CoverDescriptor(EntityDescriptor):
     cover_class: str | None = "blind"
     has_tilt: bool = True
     has_set_position: bool = False
-    has_set_tilt_position: bool = False
 
 
 @dataclass(slots=True)
@@ -297,7 +365,6 @@ class EventDescriptor(EntityDescriptor):
     object_path: str = ""
     click_cnt_key: str = "apiClickCnt"
     press_cnt_key: str = "apiPressCnt"
-    event_class: str = API_CLASS_BUTTON
 
 
 @dataclass(slots=True)
@@ -645,7 +712,6 @@ def discover_entities(
                     cover_class=api_class_lower or "blind",
                     has_tilt=("apiRotUp" in node and "apiRotDw" in node),
                     has_set_position=("apiSetPosition" in node),
-                    has_set_tilt_position=("apiSetTiltPosition" in node),
                 )
             )
             if has_block_switch:
@@ -749,7 +815,6 @@ def discover_entities(
                         device_key=eff_dev,
                         icon=icon,
                         object_path=path,
-                        event_class=api_class_lower or API_CLASS_BUTTON,
                     )
                 )
             if has_click_trigger:
@@ -1071,7 +1136,6 @@ def discover_entities(
         max_temp = _float_or(node.get("apiMaxTemp"), 35.0)
 
         if "apiSetTemp" in node:
-            write_field = "apiSetTempCmd" if "apiSetTempCmd" in node else "apiSetTemp"
             # Full native Climate entity for every C-RC-0003R room controller!
             result.climates.append(
                 ClimateDescriptor(
@@ -1093,7 +1157,7 @@ def discover_entities(
                         else None
                     ),
                     target_read_path=f"{path}.apiSetTemp",
-                    target_write_path=f"{path}.{write_field}",
+                    target_write_path=f"{path}.apiSetTemp",
                     hvac_mode_path=(
                         f"{path}.apiHvacMode" if "apiHvacMode" in node else None
                     ),
@@ -1116,7 +1180,7 @@ def discover_entities(
                     poll_tier="slow",
                     device_key=path,
                     read_path=f"{path}.apiSetTemp",
-                    write_path=f"{path}.{write_field}",
+                    write_path=f"{path}.apiSetTemp",
                     min_value=min_temp,
                     max_value=max_temp,
                     step=0.5,
@@ -1202,6 +1266,9 @@ def discover_entities(
         intruder_paths: list[str] = []
         panic_paths: list[str] = []
         problem_paths: list[str] = []
+        # Gate all operational Jablotron entities on apiComOk so stale states never appear OK
+        # during an RS-485 bus/license outage (diagnostic apiComOk/apiCommErr remain available).
+        jablo_avail_path = f"{path}.apiComOk" if "apiComOk" in node else None
 
         for num in sorted(section_nums):
             if node.get(f"apiSection{num}Enabled") is False:
@@ -1214,6 +1281,7 @@ def discover_entities(
                     poll_path=poll_root,
                     poll_tier="fast",
                     device_key=path,
+                    availability_path=jablo_avail_path,
                     object_path=path,
                     section_num=num,
                     supports_arm_home=(f"apiSection{num}ArmPart" in node),
@@ -1248,6 +1316,7 @@ def discover_entities(
                         poll_tier="fast",
                         device_key=path,
                         entity_category=category,
+                        availability_path=jablo_avail_path,
                         value_path=paths[0],
                         device_class=dev_class,
                         any_of_paths=tuple(paths),
@@ -1292,6 +1361,7 @@ def discover_entities(
                     poll_path=poll_root,
                     poll_tier="fast",
                     device_key=path,
+                    availability_path=jablo_avail_path,
                     object_path=path,
                     state_key=f"apiPG{num}Status",
                     cmd_on_key=f"apiPG{num}On",
@@ -1316,6 +1386,7 @@ def discover_entities(
                     poll_path=poll_root,
                     poll_tier="fast",
                     device_key=path,
+                    availability_path=jablo_avail_path,
                     value_path=f"{path}.apiPerf{num}Open",
                     device_class=dev_class,
                 )
@@ -1331,6 +1402,7 @@ def discover_entities(
                     poll_path=poll_root,
                     poll_tier="fast",
                     device_key=path,
+                    availability_path=jablo_avail_path,
                     value_path=f"{path}.{perf_key}",
                     device_class=dev_class,
                 )

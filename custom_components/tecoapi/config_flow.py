@@ -1,4 +1,8 @@
-"""Config, Reconfigure, Reauth, and Options flows for TecoApi."""
+"""Config, Reconfigure, Reauth, and Options flows for TecoApi.
+
+Copyright (C) 2026 Tomas Hubik
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 
 from __future__ import annotations
 
@@ -57,6 +61,7 @@ from .const import (
     CONF_INVERT_WATER_VALVE_POSITION,
     CONF_MANIFEST_PATH,
     CONF_MAX_VARS_PER_BATCH,
+    CONF_OBJECT_LEAVES,
     CONF_OBJECT_ROOTS,
     CONF_OBJECT_VAR_COUNTS,
     CONF_PUB_FILE,
@@ -81,15 +86,27 @@ from .const import (
     DISCOVERY_SOURCE_MANUAL,
     DISCOVERY_SOURCE_PUB_FILE,
     DOMAIN,
+    LEGACY_DEFAULT_AUTH_TYPE,
+    LEGACY_DEFAULT_VERIFY_SSL,
 )
 from .discovery import (
     group_leaf_paths,
     looks_like_pub_file,
     parse_manual_object_list,
-    parse_tecoapi_pub,
+    parse_tecoapi_pub_with_leaves,
 )
 
 _LOGGER = logging.getLogger(__name__)
+_OVERSIZED_ROOT_LEAF_THRESHOLD = 100  # Persist leaf maps in entry.data only for large structs (e.g. 150-var Jablotron on CP-1xxx)
+
+
+def _select_oversized_leaves(root_leaves: Mapping[str, list[str]]) -> dict[str, list[str]]:
+    """Return leaf lists only for roots exceeding CP-1xxx batch sizing."""
+    return {
+        k: v
+        for k, v in root_leaves.items()
+        if len(v) > _OVERSIZED_ROOT_LEAF_THRESHOLD
+    }
 
 
 def _read_uploaded_pub_text(hass: HomeAssistant, file_id: str) -> str:
@@ -106,16 +123,17 @@ def _read_uploaded_pub_text(hass: HomeAssistant, file_id: str) -> str:
 
 def _parse_manifest_roots(
     pub_content: str, manifest_path: str
-) -> tuple[list[str], dict[str, int]]:
+) -> tuple[list[str], dict[str, int], dict[str, list[str]]]:
     """Parse TecoApi.pub text from fb_HAManifest and exclude the manifest block itself."""
-    roots, var_counts = parse_tecoapi_pub(pub_content)
+    roots, var_counts, root_leaves = parse_tecoapi_pub_with_leaves(pub_content)
     prefix = f"{manifest_path}."
     filtered_roots = [
         r for r in roots if r != manifest_path and not r.startswith(prefix)
     ]
     allowed = set(filtered_roots)
     filtered_counts = {k: v for k, v in var_counts.items() if k in allowed}
-    return filtered_roots, filtered_counts
+    filtered_leaves = {k: v for k, v in root_leaves.items() if k in allowed}
+    return filtered_roots, filtered_counts, filtered_leaves
 
 
 def _is_manifest_object(value: Any) -> bool:
@@ -136,8 +154,10 @@ async def _async_validate_connection(
     auth_type: str = DEFAULT_AUTH_TYPE,
     manifest_path: str = DEFAULT_MANIFEST_PATH,
     diag: dict[str, str] | None = None,
+    *,
+    validate_only: bool = False,
 ) -> tuple[str, dict[str, Any], list[str], str | None]:
-    """Validate PLC connection via GetInfo, probe GetList, and fallback to fb_HAManifest."""
+    """Validate PLC connection via GetInfo, and optionally probe GetList / fb_HAManifest."""
     normalized = normalize_resource_url(resource)
     session = async_get_clientsession(hass, verify_ssl=verify_ssl)
     client = TecoApiClient(
@@ -149,6 +169,9 @@ async def _async_validate_connection(
         timeout=request_timeout,
     )
     info = await client.async_get_info()
+    if validate_only:
+        return normalized, info, [], None
+
     try:
         listed = await client.async_get_list()
     except (TecoApiAuthError, TecoApiPubTooBigError):
@@ -278,19 +301,23 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
 
                 if manifest_pub:
-                    roots, var_counts = _parse_manifest_roots(
+                    roots, var_counts, root_leaves = _parse_manifest_roots(
                         manifest_pub, DEFAULT_MANIFEST_PATH
                     )
                     if roots:
+                        entry_data = {
+                            **self._conn_data,
+                            CONF_OBJECT_ROOTS: roots,
+                            CONF_OBJECT_VAR_COUNTS: var_counts,
+                            CONF_DISCOVERY_SOURCE: DISCOVERY_SOURCE_MANIFEST,
+                            CONF_MANIFEST_PATH: DEFAULT_MANIFEST_PATH,
+                        }
+                        oversized = _select_oversized_leaves(root_leaves)
+                        if oversized:
+                            entry_data[CONF_OBJECT_LEAVES] = oversized
                         return self.async_create_entry(
                             title=title,
-                            data={
-                                **self._conn_data,
-                                CONF_OBJECT_ROOTS: roots,
-                                CONF_OBJECT_VAR_COUNTS: var_counts,
-                                CONF_DISCOVERY_SOURCE: DISCOVERY_SOURCE_MANIFEST,
-                                CONF_MANIFEST_PATH: DEFAULT_MANIFEST_PATH,
-                            },
+                            data=entry_data,
                         )
 
                 # GetList returned empty and no Main.haManifest block was found
@@ -350,6 +377,7 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             roots: list[str] = []
             var_counts: dict[str, int] = {}
+            root_leaves: dict[str, list[str]] = {}
             source = DISCOVERY_SOURCE_MANUAL
 
             file_id = user_input.get(CONF_PUB_FILE)
@@ -360,14 +388,18 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
                     pub_content = await self.hass.async_add_executor_job(
                         _read_uploaded_pub_text, self.hass, file_id
                     )
-                    roots, var_counts = parse_tecoapi_pub(pub_content)
+                    roots, var_counts, root_leaves = parse_tecoapi_pub_with_leaves(
+                        pub_content
+                    )
                     source = DISCOVERY_SOURCE_PUB_FILE
                 except Exception:  # noqa: BLE001
                     _LOGGER.exception("Failed reading uploaded TecoApi.pub file")
                     errors["base"] = "invalid_pub_file"
             elif raw_text:
                 if looks_like_pub_file(raw_text):
-                    roots, var_counts = parse_tecoapi_pub(raw_text)
+                    roots, var_counts, root_leaves = parse_tecoapi_pub_with_leaves(
+                        raw_text
+                    )
                     source = DISCOVERY_SOURCE_PUB_FILE
                 else:
                     roots, var_counts = parse_manual_object_list(raw_text)
@@ -394,7 +426,11 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
                         auth_type=self._conn_data.get(CONF_AUTH_TYPE, DEFAULT_AUTH_TYPE),
                         timeout=self._conn_data[CONF_TIMEOUT],
                     )
-                    probed = await client.async_get_objects(sample, var_counts)
+                    if root_leaves:
+                        client.seed_root_leaves(root_leaves)
+                    probed = await client.async_get_objects(
+                        sample, var_counts, propagate_single_oversize=True
+                    )
                     if not any(v is not None for v in probed.values()):
                         errors["base"] = "objects_not_found"
                     elif (
@@ -405,12 +441,13 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
                         custom_path = roots[0]
                         manifest_pub = await client.async_get_manifest_pub(custom_path)
                         if manifest_pub:
-                            m_roots, m_counts = _parse_manifest_roots(
+                            m_roots, m_counts, m_leaves = _parse_manifest_roots(
                                 manifest_pub, custom_path
                             )
                             if m_roots:
                                 roots = m_roots
                                 var_counts = m_counts
+                                root_leaves = m_leaves
                                 source = DISCOVERY_SOURCE_MANIFEST
                                 manifest_path = custom_path
                             else:
@@ -436,6 +473,9 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_OBJECT_VAR_COUNTS: var_counts,
                     CONF_DISCOVERY_SOURCE: source,
                 }
+                oversized = _select_oversized_leaves(root_leaves)
+                if oversized:
+                    entry_data[CONF_OBJECT_LEAVES] = oversized
                 if manifest_path:
                     entry_data[CONF_MANIFEST_PATH] = manifest_path
                 return self.async_create_entry(
@@ -463,7 +503,7 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
             )
         else:
             discovery_hint = (
-                "GetList returned empty (normal on CP-2000 with >512 {PUBLIC_API} variables) "
+                "GetList returned empty (normal on CP-2000 with >512 PUBLIC_API variables) "
                 "and no Main.haManifest block was found. Tip: for automatic password-protected "
                 "sync after every PLC compile, add fb_HAManifest.ST (`haManifest : fb_HAManifest; "
                 "haManifest();`) to prgMain.ST — or upload SendRoot/TecoApi.pub / enter a custom "
@@ -500,22 +540,30 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
                     reauth_entry.data[CONF_RESOURCE],
                     user_input.get(CONF_USERNAME, ""),
                     user_input.get(CONF_PASSWORD, ""),
-                    reauth_entry.data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
+                    reauth_entry.data.get(CONF_VERIFY_SSL, LEGACY_DEFAULT_VERIFY_SSL),
                     float(reauth_entry.data.get(CONF_TIMEOUT, DEFAULT_TIMEOUT)),
-                    reauth_entry.data.get(CONF_AUTH_TYPE, DEFAULT_AUTH_TYPE),
+                    reauth_entry.data.get(CONF_AUTH_TYPE, LEGACY_DEFAULT_AUTH_TYPE),
+                    validate_only=True,
                 )
             except TecoApiAuthError:
                 errors["base"] = "invalid_auth"
             except TecoApiError:
                 errors["base"] = "cannot_connect"
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Unexpected error during TecoApi re-authentication")
+                errors["base"] = "unknown"
             else:
-                return self.async_update_reload_and_abort(
+                self.hass.config_entries.async_update_entry(
                     reauth_entry,
-                    data_updates={
+                    data={
+                        **reauth_entry.data,
                         CONF_USERNAME: user_input.get(CONF_USERNAME, ""),
                         CONF_PASSWORD: user_input.get(CONF_PASSWORD, ""),
                     },
                 )
+                if not getattr(reauth_entry, "update_listeners", None):
+                    self.hass.config_entries.async_schedule_reload(reauth_entry.entry_id)
+                return self.async_abort(reason="reauth_successful")
 
         schema = vol.Schema(
             {
@@ -548,9 +596,13 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
             if not password:
                 password = entry.data.get(CONF_PASSWORD, "")
             auth_type = user_input.get(
-                CONF_AUTH_TYPE, entry.data.get(CONF_AUTH_TYPE, DEFAULT_AUTH_TYPE)
+                CONF_AUTH_TYPE,
+                entry.data.get(CONF_AUTH_TYPE, LEGACY_DEFAULT_AUTH_TYPE),
             )
-            verify_ssl = user_input.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL)
+            verify_ssl = user_input.get(
+                CONF_VERIFY_SSL,
+                entry.data.get(CONF_VERIFY_SSL, LEGACY_DEFAULT_VERIFY_SSL),
+            )
             timeout = float(user_input.get(CONF_TIMEOUT, DEFAULT_TIMEOUT))
 
             existing_manifest_path = str(
@@ -580,10 +632,13 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "unknown"
 
             updates: dict[str, Any] = {}
+            probe_leaves: dict[str, list[str]] = {}
             if not errors:
                 _title, unique_id = _plc_title_and_unique_id(normalized, info)
-                await self.async_set_unique_id(unique_id)
-                self._abort_if_unique_id_mismatch(reason="wrong_device")
+                # Preserve entity IDs when changing PLC IP on entries whose unique_id fell back to URL
+                if not (entry.unique_id and "://" in entry.unique_id):
+                    await self.async_set_unique_id(unique_id)
+                    self._abort_if_unique_id_mismatch(reason="wrong_device")
 
                 updates = {
                     CONF_RESOURCE: normalized,
@@ -602,39 +657,55 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
                         pub_content = await self.hass.async_add_executor_job(
                             _read_uploaded_pub_text, self.hass, file_id
                         )
-                        roots, var_counts = parse_tecoapi_pub(pub_content)
+                        roots, var_counts, probe_leaves = (
+                            parse_tecoapi_pub_with_leaves(pub_content)
+                        )
                         if not roots:
                             errors["base"] = "no_objects"
                         else:
                             updates[CONF_OBJECT_ROOTS] = roots
                             updates[CONF_OBJECT_VAR_COUNTS] = var_counts
+                            updates[CONF_OBJECT_LEAVES] = _select_oversized_leaves(
+                                probe_leaves
+                            )
                             updates[CONF_DISCOVERY_SOURCE] = DISCOVERY_SOURCE_PUB_FILE
                     except Exception:  # noqa: BLE001
+                        _LOGGER.exception("Failed reading uploaded TecoApi.pub file")
                         errors["base"] = "invalid_pub_file"
                 elif raw_text:
-                    roots, var_counts = parse_manual_object_list(raw_text)
+                    if looks_like_pub_file(raw_text):
+                        roots, var_counts, probe_leaves = (
+                            parse_tecoapi_pub_with_leaves(raw_text)
+                        )
+                        src = DISCOVERY_SOURCE_PUB_FILE
+                    else:
+                        roots, var_counts = parse_manual_object_list(raw_text)
+                        src = DISCOVERY_SOURCE_MANUAL
                     if not roots:
                         errors["base"] = "no_objects"
                     else:
                         updates[CONF_OBJECT_ROOTS] = roots
                         updates[CONF_OBJECT_VAR_COUNTS] = var_counts
-                        updates[CONF_DISCOVERY_SOURCE] = (
-                            DISCOVERY_SOURCE_PUB_FILE
-                            if looks_like_pub_file(raw_text)
-                            else DISCOVERY_SOURCE_MANUAL
+                        updates[CONF_OBJECT_LEAVES] = _select_oversized_leaves(
+                            probe_leaves
                         )
+                        updates[CONF_DISCOVERY_SOURCE] = src
                 elif listed:
                     roots, var_counts = group_leaf_paths(listed)
                     updates[CONF_OBJECT_ROOTS] = roots
                     updates[CONF_OBJECT_VAR_COUNTS] = var_counts
+                    updates[CONF_OBJECT_LEAVES] = {}
                     updates[CONF_DISCOVERY_SOURCE] = DISCOVERY_SOURCE_GETLIST
                 elif manifest_pub:
-                    roots, var_counts = _parse_manifest_roots(
+                    roots, var_counts, probe_leaves = _parse_manifest_roots(
                         manifest_pub, existing_manifest_path
                     )
                     if roots:
                         updates[CONF_OBJECT_ROOTS] = roots
                         updates[CONF_OBJECT_VAR_COUNTS] = var_counts
+                        updates[CONF_OBJECT_LEAVES] = _select_oversized_leaves(
+                            probe_leaves
+                        )
                         updates[CONF_DISCOVERY_SOURCE] = DISCOVERY_SOURCE_MANIFEST
                         updates[CONF_MANIFEST_PATH] = existing_manifest_path
 
@@ -652,8 +723,12 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
                             auth_type=auth_type,
                             timeout=timeout,
                         )
+                        if probe_leaves:
+                            client.seed_root_leaves(probe_leaves)
                         probed = await client.async_get_objects(
-                            sample, updates.get(CONF_OBJECT_VAR_COUNTS)
+                            sample,
+                            updates.get(CONF_OBJECT_VAR_COUNTS),
+                            propagate_single_oversize=True,
                         )
                         if not any(v is not None for v in probed.values()):
                             errors["base"] = "objects_not_found"
@@ -667,12 +742,15 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
                             custom_path = updates[CONF_OBJECT_ROOTS][0]
                             custom_pub = await client.async_get_manifest_pub(custom_path)
                             if custom_pub:
-                                m_roots, m_counts = _parse_manifest_roots(
+                                m_roots, m_counts, m_leaves = _parse_manifest_roots(
                                     custom_pub, custom_path
                                 )
                                 if m_roots:
                                     updates[CONF_OBJECT_ROOTS] = m_roots
                                     updates[CONF_OBJECT_VAR_COUNTS] = m_counts
+                                    updates[CONF_OBJECT_LEAVES] = (
+                                        _select_oversized_leaves(m_leaves)
+                                    )
                                     updates[CONF_DISCOVERY_SOURCE] = (
                                         DISCOVERY_SOURCE_MANIFEST
                                     )
@@ -693,7 +771,12 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
                         errors["base"] = "cannot_connect"
 
             if not errors:
-                return self.async_update_reload_and_abort(entry, data_updates=updates)
+                self.hass.config_entries.async_update_entry(
+                    entry, data={**entry.data, **updates}
+                )
+                if not getattr(entry, "update_listeners", None):
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                return self.async_abort(reason="reconfigure_successful")
 
         defaults = user_input or entry.data
         schema = vol.Schema(
@@ -711,7 +794,7 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
                 ),
                 vol.Optional(
                     CONF_AUTH_TYPE,
-                    default=defaults.get(CONF_AUTH_TYPE, DEFAULT_AUTH_TYPE),
+                    default=defaults.get(CONF_AUTH_TYPE, LEGACY_DEFAULT_AUTH_TYPE),
                 ): SelectSelector(
                     SelectSelectorConfig(
                         options=[AUTH_TYPE_BASIC, AUTH_TYPE_DIGEST],
@@ -721,7 +804,7 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
                 ),
                 vol.Optional(
                     CONF_VERIFY_SSL,
-                    default=defaults.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
+                    default=defaults.get(CONF_VERIFY_SSL, LEGACY_DEFAULT_VERIFY_SSL),
                 ): BooleanSelector(),
                 vol.Optional(
                     CONF_TIMEOUT,

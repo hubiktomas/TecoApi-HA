@@ -1,4 +1,8 @@
-"""Diagnostics support for TecoApi."""
+"""Diagnostics support for TecoApi.
+
+Copyright (C) 2026 Tomas Hubik
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 
 from __future__ import annotations
 
@@ -9,9 +13,10 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
+from .const import CONF_RESOURCE
 from .coordinator import TecoApiConfigEntry
 
-TO_REDACT = {CONF_USERNAME, CONF_PASSWORD, "mac", "serialNumber"}
+TO_REDACT = {CONF_RESOURCE, CONF_USERNAME, CONF_PASSWORD, "mac", "serialNumber"}
 
 
 async def async_get_config_entry_diagnostics(

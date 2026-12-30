@@ -10,15 +10,16 @@ get_object:
       selector:
         text:
     entry_id:
-      name: Config entry ID
-      description: Optional config entry ID when multiple Teco PLCs are configured.
+      name: PLC integration entry
+      description: Target TecoApi config entry (required when multiple Teco PLCs are configured).
       required: false
       selector:
-        text:
+        config_entry:
+          integration: tecoapi
 
 put_object:
   name: Put PLC object
-  description: Write a value to a TecoApi {PUBLIC_API} variable on the PLC.
+  description: Write a scalar value (boolean, finite number, or ASCII string) to a TecoApi PUBLIC_API variable on the PLC.
   fields:
     object:
       name: Object path
@@ -29,17 +30,18 @@ put_object:
         text:
     value:
       name: Value
-      description: Value to write (boolean, number, or string).
+      description: Value to write (boolean, finite number, or ASCII string up to 255 characters).
       required: true
       example: 650
       selector:
         object:
     entry_id:
-      name: Config entry ID
-      description: Optional config entry ID when multiple Teco PLCs are configured.
+      name: PLC integration entry
+      description: Target TecoApi config entry (required when multiple Teco PLCs are configured).
       required: false
       selector:
-        text:
+        config_entry:
+          integration: tecoapi
 
 pulse_object:
   name: Pulse PLC boolean
@@ -53,19 +55,21 @@ pulse_object:
       selector:
         text:
     entry_id:
-      name: Config entry ID
-      description: Optional config entry ID when multiple Teco PLCs are configured.
+      name: PLC integration entry
+      description: Target TecoApi config entry (required when multiple Teco PLCs are configured).
       required: false
       selector:
-        text:
+        config_entry:
+          integration: tecoapi
 
 refresh:
   name: Refresh all PLC data
   description: Immediately refresh both fast and slow polling coordinators.
   fields:
     entry_id:
-      name: Config entry ID
-      description: Optional config entry ID when multiple Teco PLCs are configured.
+      name: PLC integration entry
+      description: Target TecoApi config entry (required when multiple Teco PLCs are configured).
       required: false
       selector:
-        text:
+        config_entry:
+          integration: tecoapi

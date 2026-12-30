@@ -1,4 +1,8 @@
-"""Light platform for TecoApi (fb_HALight)."""
+"""Light platform for TecoApi (fb_HALight).
+
+Copyright (C) 2026 Tomas Hubik
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 
 from __future__ import annotations
 
@@ -11,6 +15,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .coordinator import TecoApiConfigEntry
 from .discovery import LightDescriptor
 from .entity import TecoApiEntity
+
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
@@ -68,8 +74,6 @@ class TecoApiLight(TecoApiEntity, LightEntity):
         if not data:
             return None
         attrs: dict[str, Any] = {"plc_object": self._light.object_path}
-        if "apiTimeLimit" in data:
-            attrs["time_limit"] = data["apiTimeLimit"]
         if "apiTimeLimitSec" in data:
             attrs["time_limit_s"] = data["apiTimeLimitSec"]
         if "apiPulseTimeSec" in data:

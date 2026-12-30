@@ -430,42 +430,46 @@ FUNCTION_BLOCK fb_HAJablotron
     _init := true;
   END_IF;
 
-  (* PG commands *)
-  IF PG1On OR apiPG1On THEN _jabData.pgm.pg[1].turnOn  := true; END_IF;
-  IF PG1Off OR apiPG1Off THEN _jabData.pgm.pg[1].turnOff := true; END_IF;
-  IF PG2On OR apiPG2On THEN _jabData.pgm.pg[2].turnOn  := true; END_IF;
-  IF PG2Off OR apiPG2Off THEN _jabData.pgm.pg[2].turnOff := true; END_IF;
-  IF PG3On OR apiPG3On THEN _jabData.pgm.pg[3].turnOn  := true; END_IF;
-  IF PG3Off OR apiPG3Off THEN _jabData.pgm.pg[3].turnOff := true; END_IF;
-  IF PG4On OR apiPG4On THEN _jabData.pgm.pg[4].turnOn  := true; END_IF;
-  IF PG4Off OR apiPG4Off THEN _jabData.pgm.pg[4].turnOff := true; END_IF;
-  IF PG5On OR apiPG5On THEN _jabData.pgm.pg[5].turnOn  := true; END_IF;
-  IF PG5Off OR apiPG5Off THEN _jabData.pgm.pg[5].turnOff := true; END_IF;
-  IF PG6On OR apiPG6On THEN _jabData.pgm.pg[6].turnOn  := true; END_IF;
-  IF PG6Off OR apiPG6Off THEN _jabData.pgm.pg[6].turnOff := true; END_IF;
-  IF PG7On OR apiPG7On THEN _jabData.pgm.pg[7].turnOn  := true; END_IF;
-  IF PG7Off OR apiPG7Off THEN _jabData.pgm.pg[7].turnOff := true; END_IF;
+  (* Gate PG & section commands on active RS-485 link so commands issued during an outage
+     cannot queue inside _jabData and execute unexpectedly when the bus reconnects *)
+  IF _jab107.com_ok THEN
+    (* PG commands *)
+    IF PG1On OR apiPG1On THEN _jabData.pgm.pg[1].turnOn  := true; END_IF;
+    IF PG1Off OR apiPG1Off THEN _jabData.pgm.pg[1].turnOff := true; END_IF;
+    IF PG2On OR apiPG2On THEN _jabData.pgm.pg[2].turnOn  := true; END_IF;
+    IF PG2Off OR apiPG2Off THEN _jabData.pgm.pg[2].turnOff := true; END_IF;
+    IF PG3On OR apiPG3On THEN _jabData.pgm.pg[3].turnOn  := true; END_IF;
+    IF PG3Off OR apiPG3Off THEN _jabData.pgm.pg[3].turnOff := true; END_IF;
+    IF PG4On OR apiPG4On THEN _jabData.pgm.pg[4].turnOn  := true; END_IF;
+    IF PG4Off OR apiPG4Off THEN _jabData.pgm.pg[4].turnOff := true; END_IF;
+    IF PG5On OR apiPG5On THEN _jabData.pgm.pg[5].turnOn  := true; END_IF;
+    IF PG5Off OR apiPG5Off THEN _jabData.pgm.pg[5].turnOff := true; END_IF;
+    IF PG6On OR apiPG6On THEN _jabData.pgm.pg[6].turnOn  := true; END_IF;
+    IF PG6Off OR apiPG6Off THEN _jabData.pgm.pg[6].turnOff := true; END_IF;
+    IF PG7On OR apiPG7On THEN _jabData.pgm.pg[7].turnOn  := true; END_IF;
+    IF PG7Off OR apiPG7Off THEN _jabData.pgm.pg[7].turnOff := true; END_IF;
 
-  (* Section commands: Arm Away (set), Arm Home (setp), Disarm (unset) *)
-  IF section1Arm OR apiSection1Arm THEN _jabData.section[1].control.set := true; END_IF;
-  IF section1ArmPart OR apiSection1ArmPart THEN _jabData.section[1].control.setp := true; END_IF;
-  IF section1Disarm OR apiSection1Disarm THEN _jabData.section[1].control.unset := true; END_IF;
+    (* Section commands: Arm Away (set), Arm Home (setp), Disarm (unset) *)
+    IF section1Arm OR apiSection1Arm THEN _jabData.section[1].control.set := true; END_IF;
+    IF section1ArmPart OR apiSection1ArmPart THEN _jabData.section[1].control.setp := true; END_IF;
+    IF section1Disarm OR apiSection1Disarm THEN _jabData.section[1].control.unset := true; END_IF;
 
-  IF section2Arm OR apiSection2Arm THEN _jabData.section[2].control.set := true; END_IF;
-  IF section2ArmPart OR apiSection2ArmPart THEN _jabData.section[2].control.setp := true; END_IF;
-  IF section2Disarm OR apiSection2Disarm THEN _jabData.section[2].control.unset := true; END_IF;
+    IF section2Arm OR apiSection2Arm THEN _jabData.section[2].control.set := true; END_IF;
+    IF section2ArmPart OR apiSection2ArmPart THEN _jabData.section[2].control.setp := true; END_IF;
+    IF section2Disarm OR apiSection2Disarm THEN _jabData.section[2].control.unset := true; END_IF;
 
-  IF section3Arm OR apiSection3Arm THEN _jabData.section[3].control.set := true; END_IF;
-  IF section3ArmPart OR apiSection3ArmPart THEN _jabData.section[3].control.setp := true; END_IF;
-  IF section3Disarm OR apiSection3Disarm THEN _jabData.section[3].control.unset := true; END_IF;
+    IF section3Arm OR apiSection3Arm THEN _jabData.section[3].control.set := true; END_IF;
+    IF section3ArmPart OR apiSection3ArmPart THEN _jabData.section[3].control.setp := true; END_IF;
+    IF section3Disarm OR apiSection3Disarm THEN _jabData.section[3].control.unset := true; END_IF;
 
-  IF section4Arm OR apiSection4Arm THEN _jabData.section[4].control.set := true; END_IF;
-  IF section4ArmPart OR apiSection4ArmPart THEN _jabData.section[4].control.setp := true; END_IF;
-  IF section4Disarm OR apiSection4Disarm THEN _jabData.section[4].control.unset := true; END_IF;
+    IF section4Arm OR apiSection4Arm THEN _jabData.section[4].control.set := true; END_IF;
+    IF section4ArmPart OR apiSection4ArmPart THEN _jabData.section[4].control.setp := true; END_IF;
+    IF section4Disarm OR apiSection4Disarm THEN _jabData.section[4].control.unset := true; END_IF;
 
-  IF section5Arm OR apiSection5Arm THEN _jabData.section[5].control.set := true; END_IF;
-  IF section5ArmPart OR apiSection5ArmPart THEN _jabData.section[5].control.setp := true; END_IF;
-  IF section5Disarm OR apiSection5Disarm THEN _jabData.section[5].control.unset := true; END_IF;
+    IF section5Arm OR apiSection5Arm THEN _jabData.section[5].control.set := true; END_IF;
+    IF section5ArmPart OR apiSection5ArmPart THEN _jabData.section[5].control.setp := true; END_IF;
+    IF section5Disarm OR apiSection5Disarm THEN _jabData.section[5].control.unset := true; END_IF;
+  END_IF;
 
   (* Communicate with Jablotron JA-107K panel *)
   _jab107(
@@ -479,6 +483,8 @@ FUNCTION_BLOCK fb_HAJablotron
   apiCommErr := commErr;
 
   IF _jab107.com_ok THEN
+    _lastErr := '';
+
     FOR _i := 0 TO 239 DO
       prfState[_i] := _jabData.prf.state[_i];
     END_FOR;
@@ -511,7 +517,6 @@ FUNCTION_BLOCK fb_HAJablotron
     section1FireAlarm     := _jabData.section[1].flag.fire_alarm;
     section1IntruderAlarm := _jabData.section[1].flag.intruder_alarm;
     section1PanicAlarm    := _jabData.section[1].flag.panic_alarm;
-    section1FloodAlarm    := section1FloodIn;
 
     apiSection1Off           := section1Off;
     apiSection1Blocked       := section1Blocked;
@@ -525,7 +530,6 @@ FUNCTION_BLOCK fb_HAJablotron
     apiSection1FireAlarm     := section1FireAlarm;
     apiSection1IntruderAlarm := section1IntruderAlarm;
     apiSection1PanicAlarm    := section1PanicAlarm;
-    apiSection1FloodAlarm    := section1FloodAlarm;
 
     section2Off           := _jabData.section[2].state.off;
     section2Blocked       := _jabData.section[2].state.blocked;
@@ -539,7 +543,6 @@ FUNCTION_BLOCK fb_HAJablotron
     section2FireAlarm     := _jabData.section[2].flag.fire_alarm;
     section2IntruderAlarm := _jabData.section[2].flag.intruder_alarm;
     section2PanicAlarm    := _jabData.section[2].flag.panic_alarm;
-    section2FloodAlarm    := section2FloodIn;
 
     apiSection2Off           := section2Off;
     apiSection2Blocked       := section2Blocked;
@@ -553,7 +556,6 @@ FUNCTION_BLOCK fb_HAJablotron
     apiSection2FireAlarm     := section2FireAlarm;
     apiSection2IntruderAlarm := section2IntruderAlarm;
     apiSection2PanicAlarm    := section2PanicAlarm;
-    apiSection2FloodAlarm    := section2FloodAlarm;
 
     section3Off           := _jabData.section[3].state.off;
     section3Blocked       := _jabData.section[3].state.blocked;
@@ -567,7 +569,6 @@ FUNCTION_BLOCK fb_HAJablotron
     section3FireAlarm     := _jabData.section[3].flag.fire_alarm;
     section3IntruderAlarm := _jabData.section[3].flag.intruder_alarm;
     section3PanicAlarm    := _jabData.section[3].flag.panic_alarm;
-    section3FloodAlarm    := section3FloodIn;
 
     apiSection3Off           := section3Off;
     apiSection3Blocked       := section3Blocked;
@@ -581,7 +582,6 @@ FUNCTION_BLOCK fb_HAJablotron
     apiSection3FireAlarm     := section3FireAlarm;
     apiSection3IntruderAlarm := section3IntruderAlarm;
     apiSection3PanicAlarm    := section3PanicAlarm;
-    apiSection3FloodAlarm    := section3FloodAlarm;
 
     section4Off           := _jabData.section[4].state.off;
     section4Blocked       := _jabData.section[4].state.blocked;
@@ -595,7 +595,6 @@ FUNCTION_BLOCK fb_HAJablotron
     section4FireAlarm     := _jabData.section[4].flag.fire_alarm;
     section4IntruderAlarm := _jabData.section[4].flag.intruder_alarm;
     section4PanicAlarm    := _jabData.section[4].flag.panic_alarm;
-    section4FloodAlarm    := section4FloodIn;
 
     apiSection4Off           := section4Off;
     apiSection4Blocked       := section4Blocked;
@@ -609,7 +608,6 @@ FUNCTION_BLOCK fb_HAJablotron
     apiSection4FireAlarm     := section4FireAlarm;
     apiSection4IntruderAlarm := section4IntruderAlarm;
     apiSection4PanicAlarm    := section4PanicAlarm;
-    apiSection4FloodAlarm    := section4FloodAlarm;
 
     section5Off           := _jabData.section[5].state.off;
     section5Blocked       := _jabData.section[5].state.blocked;
@@ -623,7 +621,6 @@ FUNCTION_BLOCK fb_HAJablotron
     section5FireAlarm     := _jabData.section[5].flag.fire_alarm;
     section5IntruderAlarm := _jabData.section[5].flag.intruder_alarm;
     section5PanicAlarm    := _jabData.section[5].flag.panic_alarm;
-    section5FloodAlarm    := section5FloodIn;
 
     apiSection5Off           := section5Off;
     apiSection5Blocked       := section5Blocked;
@@ -637,7 +634,6 @@ FUNCTION_BLOCK fb_HAJablotron
     apiSection5FireAlarm     := section5FireAlarm;
     apiSection5IntruderAlarm := section5IntruderAlarm;
     apiSection5PanicAlarm    := section5PanicAlarm;
-    apiSection5FloodAlarm    := section5FloodAlarm;
 
     IF (perf1Idx > 0) AND (perf1Idx <= 239) THEN
       perf1Open := _jabData.prf.state[perf1Idx];
@@ -676,6 +672,18 @@ FUNCTION_BLOCK fb_HAJablotron
   ELSE
     _lastErr := _jab107.err_txt;
   END_IF;
+
+  (* Local PLC flood inputs update continuously even if the Jablotron RS-485 bus is offline *)
+  section1FloodAlarm    := section1FloodIn;
+  apiSection1FloodAlarm := section1FloodAlarm;
+  section2FloodAlarm    := section2FloodIn;
+  apiSection2FloodAlarm := section2FloodAlarm;
+  section3FloodAlarm    := section3FloodIn;
+  apiSection3FloodAlarm := section3FloodAlarm;
+  section4FloodAlarm    := section4FloodIn;
+  apiSection4FloodAlarm := section4FloodAlarm;
+  section5FloodAlarm    := section5FloodIn;
+  apiSection5FloodAlarm := section5FloodAlarm;
 
   errTxt := _lastErr;
 

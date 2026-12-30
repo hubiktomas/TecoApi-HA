@@ -59,7 +59,7 @@
       "no_objects": "No valid PLC objects found. Upload SendRoot/TecoApi.pub, enter a valid fb_HAManifest path, or list at least one root object path.",
       "object_too_large": "A specified PLC object (such as bare 'Main') exceeds the PLC GetObject variable limit (TecoApi 413.004). Upload SendRoot/TecoApi.pub, add fb_HAManifest to your PLC, or enter individual sub-objects such as Main.lightLiving.",
       "objects_not_found": "None of the supplied objects could be read from the PLC. Verify exact case-sensitive Mosaic names (e.g. Main.lightLiving).",
-      "pub_file_too_big": "PLC reported TecoApi error 500.011 (TecoApi.pub exceeds Tecomat's hard 128 KB limit). Trim {PUBLIC_API} variables (e.g. use fb_HALocalButton for local switches) and recompile in Mosaic.",
+      "pub_file_too_big": "PLC reported TecoApi error 500.011 (TecoApi.pub exceeds Tecomat's hard 128 KB limit). Trim PUBLIC_API variables (e.g. use fb_HALocalButton for local switches) and recompile in Mosaic.",
       "unknown": "Unexpected error occurred."
     },
     "abort": {
@@ -67,6 +67,31 @@
       "reauth_successful": "Re-authentication succeeded.",
       "reconfigure_successful": "Reconfiguration succeeded.",
       "wrong_device": "The connected PLC does not match the device configured for this entry."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "plc_mode": {
+        "name": "PLC mode"
+      },
+      "plc_uptime": {
+        "name": "PLC uptime"
+      },
+      "plc_user_program": {
+        "name": "User program"
+      },
+      "plc_code_usage": {
+        "name": "Code memory used"
+      },
+      "plc_r_memory_usage": {
+        "name": "R memory used"
+      },
+      "plc_retain_usage": {
+        "name": "Retain memory used"
+      },
+      "plc_storage_free": {
+        "name": "Internal storage free"
+      }
     }
   },
   "selector": {

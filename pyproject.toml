@@ -1,6 +1,6 @@
 [project]
 name = "tecoapi-ha"
-version = "2.0.2"
+version = "2.1.0"
 description = "Modern Home Assistant HACS custom integration and Mosaic Structured Text library for Teco Tecomat Foxtrot (CP-1xxx / CP-2000) and TC700 PLCs via TecoApi."
 readme = "README.md"
 license = {text = "AGPL-3.0-only"}
@@ -31,6 +31,7 @@ classifiers = [
     "License :: OSI Approved :: GNU Affero General Public License v3 (AGPLv3)",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Home Automation",
 ]
 

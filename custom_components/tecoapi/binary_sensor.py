@@ -1,4 +1,8 @@
-"""Binary sensor platform for TecoApi (PIR, doors, light threshold, valve running, generic bools)."""
+"""Binary sensor platform for TecoApi (PIR, doors, light threshold, valve running, generic bools).
+
+Copyright (C) 2026 Tomas Hubik
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 
 from __future__ import annotations
 
@@ -14,6 +18,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .coordinator import TecoApiConfigEntry
 from .discovery import BinarySensorDescriptor
 from .entity import TecoApiEntity
+
+PARALLEL_UPDATES = 0
 
 _BINARY_DEVICE_CLASS_MAP: dict[str, BinarySensorDeviceClass] = {
     "motion": BinarySensorDeviceClass.MOTION,

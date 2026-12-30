@@ -1,4 +1,8 @@
-"""Alarm Control Panel platform for TecoApi (fb_HAJablotron sections)."""
+"""Alarm Control Panel platform for TecoApi (fb_HAJablotron sections).
+
+Copyright (C) 2026 Tomas Hubik
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 
 from __future__ import annotations
 
@@ -15,6 +19,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .coordinator import TecoApiConfigEntry
 from .discovery import AlarmSectionDescriptor
 from .entity import TecoApiEntity
+
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(

@@ -1,4 +1,8 @@
-"""Constants for the TecoApi integration."""
+"""Constants for the TecoApi integration.
+
+Copyright (C) 2026 Tomas Hubik
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 
 from __future__ import annotations
 
@@ -33,6 +37,7 @@ AUTH_TYPE_BASIC = "basic"
 AUTH_TYPE_DIGEST = "digest"
 CONF_OBJECT_ROOTS = "object_roots"
 CONF_OBJECT_VAR_COUNTS = "object_var_counts"
+CONF_OBJECT_LEAVES = "object_leaves"
 CONF_ENABLE_BUTTONS = "enable_buttons"
 CONF_ENABLE_BUTTON_TRIGGERS = "enable_button_triggers"
 CONF_INVERT_COVER_POSITION = "invert_cover_position"
@@ -50,9 +55,12 @@ DISCOVERY_SOURCE_MANUAL = "manual"
 
 DEFAULT_MANIFEST_PATH = "Main.haManifest"
 
-# Defaults tuned for Tecomat Foxtrot CP-2000 (TXV 005 37 / TecoApi v1.0.2)
-DEFAULT_VERIFY_SSL = False
-DEFAULT_AUTH_TYPE = AUTH_TYPE_BASIC
+# Defaults tuned for Tecomat Foxtrot CP-2xxx (TXV 005 37 / TecoApi v1.0.2)
+DEFAULT_VERIFY_SSL = True
+DEFAULT_AUTH_TYPE = AUTH_TYPE_DIGEST
+# Fallbacks for pre-v2.1.0 config entries that omitted auth_type / verify_ssl
+LEGACY_DEFAULT_VERIFY_SSL = False
+LEGACY_DEFAULT_AUTH_TYPE = AUTH_TYPE_BASIC
 DEFAULT_TIMEOUT = 5.0
 DEFAULT_FAST_SCAN_INTERVAL = 2
 DEFAULT_SLOW_SCAN_INTERVAL = 15
@@ -76,6 +84,7 @@ TECO_ERR_VAR_NOT_FOUND = "400.005"
 TECO_ERR_NO_VAR_FOUND = "400.006"
 TECO_ERR_NAME_TOO_LONG = "400.007"
 TECO_ERR_UNKNOWN_PARAM = "400.018"
+TECO_ERR_UNSUPPORTED_AUTH = "403.022"
 TECO_ERR_TOO_MANY_VARS_REQ = "413.002"
 TECO_ERR_TOO_MANY_VARS = "413.004"
 TECO_ERR_PUB_TOO_BIG = "500.011"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import math
 import sys
 import types
 from contextlib import contextmanager
@@ -16,9 +17,116 @@ def install_stubs() -> None:
     """Install minimal homeassistant, aiohttp, and voluptuous stubs if not already installed."""
     if "voluptuous" not in sys.modules and importlib.util.find_spec("voluptuous") is None:
         vol_mod = types.ModuleType("voluptuous")
-        vol_mod.Schema = lambda s, **kw: s
-        vol_mod.Required = lambda k, **kw: k
-        vol_mod.Optional = lambda k, **kw: k
+
+        class Invalid(Exception):
+            pass
+
+        _UNDEFINED = object()
+
+        class _Marker:
+            def __init__(self, key: Any, default: Any = _UNDEFINED) -> None:
+                self.schema = key
+                self.default = default
+
+            def __hash__(self) -> int:
+                return hash((type(self), self.schema))
+
+            def __eq__(self, other: object) -> bool:
+                return isinstance(other, _Marker) and self.schema == other.schema
+
+        class Required(_Marker):
+            pass
+
+        class Optional(_Marker):
+            pass
+
+        def _apply_validator(validator: Any, value: Any) -> Any:
+            if isinstance(validator, list) and len(validator) == 1:
+                if not isinstance(value, list):
+                    raise Invalid(f"expected list, got {type(value).__name__}")
+                return [_apply_validator(validator[0], item) for item in value]
+            if callable(validator):
+                return validator(value)
+            return value
+
+        class Schema:
+            def __init__(self, schema: Any, **kw: Any) -> None:
+                self.schema = schema
+
+            def __call__(self, data: Any) -> Any:
+                if not isinstance(self.schema, dict):
+                    return _apply_validator(self.schema, data)
+                if not isinstance(data, dict):
+                    raise Invalid("expected dict")
+                out: dict[str, Any] = {}
+                allowed_keys: set[Any] = set()
+                for marker, validator in self.schema.items():
+                    if isinstance(marker, _Marker):
+                        key = marker.schema
+                        is_req = isinstance(marker, Required)
+                        default = marker.default
+                    else:
+                        key = marker
+                        is_req = True
+                        default = _UNDEFINED
+                    allowed_keys.add(key)
+                    if key in data:
+                        out[key] = _apply_validator(validator, data[key])
+                    elif default is not _UNDEFINED:
+                        out[key] = default() if callable(default) else default
+                    elif is_req:
+                        raise Invalid(f"required key not provided @ data['{key}']")
+                extra = set(data.keys()) - allowed_keys
+                if extra:
+                    raise Invalid(f"extra keys not allowed: {sorted(extra)}")
+                return out
+
+        def All(*validators: Any, **kw: Any) -> Any:
+            def _run(value: Any) -> Any:
+                cur = value
+                for fn in validators:
+                    cur = _apply_validator(fn, cur)
+                return cur
+
+            return _run
+
+        def Coerce(typ: Any) -> Any:
+            def _coerce(value: Any) -> Any:
+                try:
+                    return typ(value)
+                except (TypeError, ValueError) as err:
+                    raise Invalid(f"cannot coerce {value!r} to {typ}") from err
+
+            return _coerce
+
+        def Range(*, min: Any = None, max: Any = None) -> Any:  # noqa: A002
+            def _check(value: Any) -> Any:
+                if isinstance(value, float) and not math.isfinite(value):
+                    raise Invalid(f"value must be finite, got {value!r}")
+                if min is not None and value < min:
+                    raise Invalid(f"value {value} must be >= {min}")
+                if max is not None and value > max:
+                    raise Invalid(f"value {value} must be <= {max}")
+                return value
+
+            return _check
+
+        def In(vals: Any) -> Any:
+            def _check(value: Any) -> Any:
+                if value not in vals:
+                    raise Invalid(f"value {value!r} not in {vals!r}")
+                return value
+
+            return _check
+
+        vol_mod.Invalid = Invalid
+        vol_mod.Schema = Schema
+        vol_mod.Required = Required
+        vol_mod.Optional = Optional
+        vol_mod.All = All
+        vol_mod.Coerce = Coerce
+        vol_mod.Range = Range
+        vol_mod.In = In
         sys.modules["voluptuous"] = vol_mod
 
     if "aiohttp" not in sys.modules and importlib.util.find_spec("aiohttp") is None:
@@ -127,15 +235,27 @@ def install_stubs() -> None:
         async def async_call(
             self, domain: str, service: str, data: dict[str, Any] | None = None
         ) -> Any:
-            call = types.SimpleNamespace(data=data or {})
-            return await self._handlers[(domain, service)]["handler"](call)
+            entry = self._handlers[(domain, service)]
+            payload = dict(data or {})
+            schema = entry.get("schema")
+            if schema is not None and callable(schema):
+                import voluptuous as vol
+
+                try:
+                    payload = schema(payload)
+                except vol.Invalid as err:
+                    raise ServiceValidationError(str(err)) from err
+            call = types.SimpleNamespace(data=payload)
+            return await entry["handler"](call)
 
     class _ConfigEntriesManager:
-        def __init__(self) -> None:
+        def __init__(self, hass: Any = None) -> None:
+            self._hass = hass
             self.entries: list[Any] = []
             self.forwarded: list[tuple[str, list[Any]]] = []
             self.unloaded: list[tuple[str, list[Any]]] = []
             self.reloaded: list[str] = []
+            self.scheduled_reloads: list[str] = []
 
         def async_loaded_entries(self, domain: str) -> list[Any]:
             return list(self.entries)
@@ -154,12 +274,42 @@ def install_stubs() -> None:
         async def async_reload(self, entry_id: str) -> None:
             self.reloaded.append(entry_id)
 
+        def async_schedule_reload(self, entry_id: str) -> None:
+            self.scheduled_reloads.append(entry_id)
+            if self._hass is not None:
+                self._hass.async_create_task(self.async_reload(entry_id))
+
+        def async_update_entry(
+            self,
+            entry: Any,
+            *,
+            data: dict[str, Any] | None = None,
+            options: dict[str, Any] | None = None,
+            title: str | None = None,
+        ) -> bool:
+            if data is not None:
+                entry.data = dict(data)
+            if options is not None:
+                entry.options = dict(options)
+            if title is not None:
+                entry.title = title
+            for listener in list(getattr(entry, "update_listeners", [])):
+                if self._hass is not None:
+                    self._hass.async_create_task(listener(self._hass, entry))
+            return True
+
     class HomeAssistant:
         def __init__(self) -> None:
             self.tasks: list[Any] = []
             self.services = _ServiceRegistry()
-            self.config_entries = _ConfigEntriesManager()
+            self.config_entries = _ConfigEntriesManager(self)
             self.uploaded_files: dict[str, str] = {}
+            self._client_session: Any = None
+            self.requested_verify_ssl: list[bool] = []
+
+        def set_client_session(self, session: Any) -> None:
+            """Attach a real aiohttp.ClientSession for zero-mock loopback tests."""
+            self._client_session = session
 
         def async_create_task(self, coro: Any) -> Any:
             task = asyncio.create_task(coro)
@@ -181,6 +331,9 @@ def install_stubs() -> None:
     class HomeAssistantError(Exception):
         pass
 
+    class ServiceValidationError(HomeAssistantError):
+        pass
+
     class ConfigEntryAuthFailed(HomeAssistantError):
         pass
 
@@ -188,6 +341,7 @@ def install_stubs() -> None:
         pass
 
     exc_mod.HomeAssistantError = HomeAssistantError
+    exc_mod.ServiceValidationError = ServiceValidationError
     exc_mod.ConfigEntryAuthFailed = ConfigEntryAuthFailed
     exc_mod.ConfigEntryNotReady = ConfigEntryNotReady
 
@@ -219,17 +373,24 @@ def install_stubs() -> None:
             self.runtime_data: Any = None
             self.reauth_started: bool = False
             self._unload_cbs: list[Any] = []
-            self._update_listeners: list[Any] = []
+            self.update_listeners: list[Any] = []
 
         def async_start_reauth(self, hass: Any) -> None:
             self.reauth_started = True
 
         def add_update_listener(self, cb: Any) -> Any:
-            self._update_listeners.append(cb)
-            return lambda: self._update_listeners.remove(cb)
+            self.update_listeners.append(cb)
+            return lambda: self.update_listeners.remove(cb)
 
         def async_on_unload(self, cb: Any) -> None:
             self._unload_cbs.append(cb)
+
+        def async_create_background_task(
+            self, hass: Any, coro: Any, name: str | None = None
+        ) -> Any:
+            task = asyncio.create_task(coro)
+            hass.tasks.append(task)
+            return task
 
     class ConfigFlow:
         def __init_subclass__(cls, domain: str | None = None, **kwargs: Any) -> None:
@@ -283,6 +444,18 @@ def install_stubs() -> None:
             self, *, title: str, data: dict[str, Any]
         ) -> dict[str, Any]:
             return {"type": "create_entry", "title": title, "data": data}
+
+        def async_abort(
+            self,
+            *,
+            reason: str,
+            description_placeholders: dict[str, str] | None = None,
+        ) -> dict[str, Any]:
+            return {
+                "type": "abort",
+                "reason": reason,
+                "description_placeholders": description_placeholders,
+            }
 
         def async_update_reload_and_abort(
             self, entry: ConfigEntry, *, data_updates: dict[str, Any]
@@ -430,7 +603,15 @@ def install_stubs() -> None:
     ep_mod.AddEntitiesCallback = Any
 
     cv_mod = _pkg("homeassistant.helpers.config_validation")
-    cv_mod.string = str
+
+    def _cv_string(value: Any) -> str:
+        import voluptuous as vol
+
+        if value is None or isinstance(value, (list, dict)):
+            raise vol.Invalid(f"expected string, got {type(value).__name__}")
+        return str(value)
+
+    cv_mod.string = _cv_string
     cv_mod.match_all = lambda x: x
     cv_mod.config_entry_only_config_schema = lambda domain: (lambda cfg: cfg)
 
@@ -438,7 +619,13 @@ def install_stubs() -> None:
     typ_mod.ConfigType = dict[str, Any]
 
     ah_mod = _pkg("homeassistant.helpers.aiohttp_client")
-    ah_mod.async_get_clientsession = lambda hass, verify_ssl=True: None
+
+    def _async_get_clientsession(hass: Any, verify_ssl: bool = True) -> Any:
+        if hasattr(hass, "requested_verify_ssl"):
+            hass.requested_verify_ssl.append(bool(verify_ssl))
+        return getattr(hass, "_client_session", None)
+
+    ah_mod.async_get_clientsession = _async_get_clientsession
 
     # homeassistant.helpers.update_coordinator
     uc_mod = _pkg("homeassistant.helpers.update_coordinator")
@@ -475,8 +662,23 @@ def install_stubs() -> None:
             for cb in list(self._listeners):
                 cb()
 
+        async def _async_update_data(self) -> Any:
+            raise NotImplementedError
+
+        async def async_refresh(self) -> None:
+            self.refresh_requests += 1
+
+        async def _async_refresh(self, *args: Any, **kwargs: Any) -> None:
+            self.refresh_requests += 1
+
         async def async_request_refresh(self) -> None:
             self.refresh_requests += 1
+
+        async def async_config_entry_first_refresh(self) -> None:
+            self.data = await self._async_update_data()
+
+        async def async_shutdown(self) -> None:
+            return None
 
         def _schedule_refresh(self) -> None:
             """Mirror HA DataUpdateCoordinator._schedule_refresh(self) to guard against shadowing."""
@@ -565,9 +767,19 @@ def install_stubs() -> None:
         SET_POSITION = 4
         STOP = 8
 
+    class ValveEntity:
+        _attr_reports_position: bool = False
+
+        @property
+        def is_closed(self) -> bool | None:
+            if self._attr_reports_position:
+                pos = getattr(self, "current_valve_position", None)
+                return pos == 0 if pos is not None else None
+            return None
+
     valve_mod.ValveDeviceClass = ValveDeviceClass
     valve_mod.ValveEntityFeature = ValveEntityFeature
-    valve_mod.ValveEntity = type("ValveEntity", (), {})
+    valve_mod.ValveEntity = ValveEntity
 
     sensor_mod = _pkg("homeassistant.components.sensor")
 

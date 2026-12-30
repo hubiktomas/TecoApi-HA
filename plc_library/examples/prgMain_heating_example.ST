@@ -11,9 +11,15 @@
    VAR declarations in prgMain:
      haManifest     : fb_HAManifest;
      heatingManager : fb_HAHeatingManager;
+     crcLiving      : fb_HACRC0003R;
+     crcBath        : fb_HACRC0003R;
+     crcBed         : fb_HACRC0003R;
      heatLiving     : fb_HARoomHeating;
      heatBath       : fb_HARoomHeating;
      heatBed        : fb_HARoomHeating;
+     valveLiving    : fb_HACHC0201FE;
+     valveBath      : fb_HACHC0201FE;
+     valveBed       : fb_HACHC0201FE;
 
      zArea          : ARRAY [1..16] OF real;
      zReqPos        : ARRAY [1..16] OF real;

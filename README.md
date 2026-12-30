@@ -11,7 +11,9 @@
   <a href="https://github.com/hubiktomas/TecoApi-HA/blob/master/LICENSE"><img src="https://img.shields.io/badge/License-AGPL_v3-blue.svg" alt="License: AGPL v3"></a>
 </p>
 
-Modern, high-performance **Home Assistant HACS Custom Integration** for **Teco Tecomat Foxtrot** (Foxtrot 1 `CP-1xxx`, Foxtrot 2 `CP-2000` / `CP-2xxx`) and **TC700** (`CP-7004` / `CP-7007`) PLCs over the native **TecoApi** HTTP/JSON REST interface (Tecomat spec **TXV 005 37**, tested on **CP-2000 / TecoApi v1.0.2**), bundled with a universal **Mosaic Structured Text (`.ST`) class library** ([`plc_library/`](plc_library/README.md)) for **CIB bus** modules (`C-RC-0003R`, `C-IR-0203M`, `C-IT-0200S`, `C-JC-0201B`, `C-HC-0201FE`), blinds/jalousies, underfloor heating & heat-pump flow management, and **Jablotron JA-100** alarm panels.
+Modern, **100% local, zero-dependency Home Assistant HACS Custom Integration** for **Teco Tecomat Foxtrot** (Foxtrot 1 `CP-1xxx`, Foxtrot 2 `CP-2000` / `CP-2xxx`) and **TC700** (`CP-7004` / `CP-7007`) PLCs over the native **TecoApi** HTTP/JSON REST interface (Tecomat spec **`TXV 005 37`**, tested on **CP-2000 / TecoApi v1.0.2**), bundled with a universal **Mosaic Structured Text (`.ST`) class library** ([`plc_library/`](plc_library/README.md)) for **CIB bus** modules (`C-RC-0003R`, `C-IR-0203M`, `C-IT-0200S`, `C-JC-0201B`, `C-HC-0201FE`), blinds/jalousies, underfloor heating & heat-pump flow management, and **Jablotron JA-100** alarm panels.
+
+> *Independent open-source community project — not affiliated with or endorsed by Teco a.s.*
 
 ---
 
@@ -25,11 +27,12 @@ Modern, high-performance **Home Assistant HACS Custom Integration** for **Teco T
 - [Updating After PLC Changes (Reconfigure & Reauth)](#updating-after-plc-changes-reconfigure--reauth)
 - [Supported Platforms & Auto-Discovery](#supported-platforms--auto-discovery)
 - [Home Assistant Actions (Services)](#home-assistant-actions-services)
-- [Home Assistant Automation & Dashboard Snippets](#home-assistant-automation--dashboard-snippets)
+- [Automation & Dashboard Snippets](#automation--dashboard-snippets)
 - [Companion Mosaic ST Library](#companion-mosaic-st-library)
 - [Edge Cases, Error Codes & Troubleshooting](#edge-cases-error-codes--troubleshooting)
-- [Security Best Practices](#security-best-practices)
+- [Security Best Practices & Limitations](#security-best-practices--limitations)
 - [Development & Testing](#development--testing)
+- [Related Keywords & Ecosystem](#related-keywords--ecosystem)
 - [License](#license)
 
 ---
@@ -38,31 +41,34 @@ Modern, high-performance **Home Assistant HACS Custom Integration** for **Teco T
 
 ```mermaid
 flowchart LR
-  HA["Home Assistant\n(11 Platforms + Actions)"] --> Fast["Fast Coordinator\n(default 2 s)\nLights, Switches, Covers,\nPIR, Alarm, Buttons"]
-  HA --> Slow["Slow Coordinator\n(default 15 s)\nClimate, Valves, Sensors,\nHeating Manager, GetInfo"]
-  Fast --> Client["TecoApiClient\n& -batched GetObject\nWrite Priority + Quarantine\nBasic / RFC 2617 Digest"]
+  HA["Home Assistant\n11 Platforms + 4 Actions\nClimate · Light · Switch · Cover\nValve · Alarm · Sensor · Event"] --> Fast["Fast Coordinator (2 s)\nLights, Switches, Covers,\nPIR, Alarm, Buttons"]
+  HA --> Slow["Slow Coordinator (15 s)\nClimate, Valves, Sensors,\nHeating Manager, GetInfo"]
+  Fast --> Client["TecoApiClient (Pure aiohttp)\n&-batched GetObject · Leaf Fallback\nWrite Priority · Basic / Digest"]
   Slow --> Client
-  Client <-->|"HTTP / JSON\nTXV 005 37"| PLC["Tecomat Foxtrot / TC700\nTecoApi Web Server\n{PUBLIC_API} Variables"]
+  Client <-->|"HTTP / HTTPS JSON\nTXV 005 37"| PLC["Tecomat Foxtrot / TC700\nTecoApi Web Server\n{PUBLIC_API} Variables"]
 ```
 
-- **Fast, PLC-friendly batched polling**:
-  - Packs multiple objects into `&`-delimited `GetObject` requests (`GET /TecoApi/GetObject?obj1&obj2&...`), respecting both the PLC variable cap (`413.004`: `128` on CP-1xxx/TC700, `256` or `512` on CP-2xxx depending on firmware — automatically learned and adapted on overflow) and the 256-character query string limit (`400.007`).
-  - Quarantines missing/renamed objects (`400.005`) for 5 minutes with automatic recovery so one renamed PLC variable never stalls healthy batches.
-  - **Write priority + optimistic UI**: user commands preempt background polls, update the UI immediately, and run a targeted single-object verification read ~200 ms later.
-  - Fully **TXV 005 37 compliant writes**: nested JSON `PutObject` (avoids the 64-char key limit `400.008`), fixed-point decimals (avoids scientific notation `400.009`), strict integer typing for `UINT`/`USINT` (`400.015`), ASCII string hygiene, and `SetObject` for single array-element writes.
-  - Supports both **Basic** and **Digest** (RFC 2617 `auth` & `auth-int`, nonce reuse, automatic `401.020` stale-nonce retry) authentication.
-- **100% UI-configured** (Config Flow, Options Flow, Reconfigure Flow, Reauth Flow) with hardware-stable MAC/serial entity `unique_id`s that preserve recorder history.
-- **Works with or without `plc_library/`**: automatically classifies rich `fb_HA*` blocks *and* plain generic `{PUBLIC_API}` structs, arrays, and scalar variables.
+- **Zero External Python Dependencies (`requirements: []`)**: Uses Home Assistant's built-in `aiohttp` session directly with full **Basic** and **RFC 2617 Digest** (`auth` & `auth-int`, nonce reuse, automatic `401.020` stale-nonce retry, exact wire-URI signing) authentication.
+- **Fast, PLC-Friendly Batched Polling**:
+  - Packs multiple objects into `&`-delimited `GetObject` requests (`GET /TecoApi/GetObject?obj1&obj2&...`), respecting both the PLC variable cap (`413.004`: `128` on CP-1xxx/TC700, `256` or `512` on CP-2xxx — automatically learned and adapted on overflow) and the 256-character query string limit (`400.007`).
+  - Keeps flat oversized typed blocks (such as 150-variable `fb_HAJablotron` on 128-variable CP-1xxx/TC700 PLCs) intact and fetches them via cached leaf batches automatically; quarantines missing/renamed objects (`400.005`) for 5 minutes with automatic recovery.
+  - **Write priority + race-safe optimistic UI**: user commands preempt background polls, update the UI immediately, prevent stale in-flight polls from overwriting fresh writes, and run a targeted verification read ~200 ms later.
+  - Fully **TXV 005 37 compliant writes & tolerant decoding**: nested JSON `PutObject` (avoids 64-char key limit `400.008`), full-precision fixed-point decimals (avoids scientific notation `400.009`), strict integer typing for `UINT`/`USINT` (`400.015`), `SetObject` with literal brackets and `%2B` encoding for array elements, and UTF-8 / Windows-1250 response decoding.
+- **Works With or Without `plc_library/`**: Automatically classifies rich `fb_HA*` blocks *and* plain generic `{PUBLIC_API}` structs, arrays, and scalar variables.
+- **100% UI-Configured & Localized**: Full Config Flow, Options Flow, Reconfigure Flow, Reauth Flow, redacted Diagnostics, hardware-stable MAC/serial entity `unique_id`s, **English** & **Czech** translations, and local brand icons (`brand/icon.png` & `brand/icon@2x.png`, rendered natively by Home Assistant 2026.3+).
 
 ---
 
 ## Prerequisites
 
-### 1. Home Assistant
-- **Home Assistant Core**: targets **2024.12.0** or newer (Python 3.12+; the bundled local integration brand icon renders natively on **Home Assistant 2026.3+**).
-- **HACS** *(recommended)*: for one-click installation and updates via Custom Repositories (manual installation into `custom_components/tecoapi` also works without HACS).
+| Requirement | Details |
+|---|---|
+| **Home Assistant Core** | **2024.12.0** or newer (Python 3.12+; local integration brand icon renders natively on HA 2026.3+). |
+| **HACS** *(recommended)* | One-click install & updates via Custom Repositories (manual copy into `custom_components/tecoapi` also works). |
+| **Teco Mosaic IDE & WebMaker** | **Mosaic v2018.1+** with WebMaker enabled (at least one WebMaker page and a TecoApi user/password in `User administration` / `PSW.TXT`), at least one `{PUBLIC_API}` variable, and **Export files** + **Sending files to PLC** + **Auto send newer files to PLC** enabled in Project Properties. *(Recommended on Foxtrot 2 FW v7.6+ / `SysLib` v5.3+: set `UNFORMATTED_API_JSON := true;` (`%S355.4`) in `prgMain.ST` to cut HTTP JSON size by ~30–40%.)* |
+| **Local Network Access** | Home Assistant must reach the PLC over local LAN/VLAN on HTTP (`80`) or HTTPS (`443`). Verify connectivity first with `curl http://<PLC_IP>/TecoApi/GetInfo` (add `-u <user>:<pass> --digest` if protected). |
 
-### 2. Tecomat PLC Hardware & Firmware
+### Supported Tecomat PLC Hardware & Firmware
 
 | PLC Family | Supported Models | Firmware & Hardware Requirements | `GetObject` Limit | Recommended HA Batch Setting |
 |---|---|---|---|---|
@@ -72,48 +78,27 @@ flowchart LR
 
 Protocol reference: Tecomat documentation **TXV 005 37** (*TecoApi — API for Tecomat PLC systems*).
 
-### 3. Teco Mosaic IDE & WebMaker Project Setup
-- **Teco Mosaic IDE v2018.1 or newer** with **WebMaker** enabled on your PLC project (TXV 005 37).
-- At least one global or program variable annotated with the `{PUBLIC_API}` pragma (the integration works with **any** `{PUBLIC_API}` variables — using `plc_library/` is optional).
-- In Mosaic **Project Manager → Project Properties**, enable:
-  - **Export files** (generates `SendRoot/TecoApi.pub`)
-  - **Sending files to PLC**
-  - **Auto send newer files to PLC**
-- In **WebMaker**:
-  - At least one WebMaker page present in the project.
-  - A **TecoApi user account & password** configured (`User administration` / `PSW.TXT`) with read/write permissions for your published objects.
-- *(Recommended on Foxtrot 2 FW v7.6+ / `SysLib` v5.3+)*: set `UNFORMATTED_API_JSON := true;` (`%S355.4`) in `prgMain.ST` to disable JSON indentation and cut HTTP payload size by ~30–40%.
-
-### 4. Optional Mosaic Libraries *(only if using [`plc_library/`](plc_library/README.md))*
-Import only the standard Tecomat libraries required by the blocks you choose:
+### Optional Mosaic Libraries *(only if using [`plc_library/`](plc_library/README.md))*
 
 | Tecomat Library / Tool | Spec | Needed For |
 |---|---|---|
 | `FileLib` | TXV 003 41 | [`fb_HAManifest.ST`](plc_library/entities/fb_HAManifest.ST) (unlimited-size, password-protected auto-discovery when `GetList` overflows) |
 | `iControlLib` | TXV 003 59 | [`fb_HAJalousie.ST`](plc_library/entities/fb_HAJalousie.ST), [`fb_HAJalousieController.ST`](plc_library/hardware/fb_HAJalousieController.ST), [`fb_HACJC0201B.ST`](plc_library/hardware/fb_HACJC0201B.ST) |
-| **Mosaic IOConfigurator** *(built-in)* | — | CIB hardware wrappers (`C-RC-0003R`, `C-IR-0203M`, `C-IT-0200S`, `C-HC-0201FE`, `C-JC-0201B`) — generates `TCIB_*_IN/OUT` structs automatically (no extra library required) |
+| **Mosaic IOConfigurator** *(built-in)* | — | CIB hardware wrappers (`C-RC-0003R`, `C-IR-0203M`, `C-IT-0200S`, `C-HC-0201FE`, `C-JC-0201B`) — generates `TCIB_*_IN/OUT` structs automatically |
 | `JablotronLib` + **`TXF 689 14`** license | TXV 003 86 | [`fb_HAJablotron.ST`](plc_library/hardware/fb_HAJablotron.ST) (without the `TXF 689 14` profile, Foxtrot stops Jablotron communication after 4 hours) |
-
-### 5. Network & Pre-Flight Connectivity Check
-- Home Assistant must be able to reach your PLC over the local network / VLAN on HTTP (port `80`) or HTTPS (port `443`).
-- Before adding the integration in Home Assistant, verify TecoApi responds from a browser or terminal:
-  ```bash
-  curl http://<PLC_IP>/TecoApi/GetInfo
-  ```
-  You should receive a JSON object containing `"api"` and `"plc"` fields (if `GetInfo` is protected by WebMaker auth, add `-u <user>:<pass> --digest`).
 
 ---
 
 ## Installation
 
 ### Option 1: Via HACS (Recommended)
-1. In Home Assistant, open **HACS → Integrations → ⋮ (top right) → Custom repositories**.
+1. In Home Assistant, open **HACS → ⋮ (top right) → Custom repositories**.
 2. Add `https://github.com/hubiktomas/TecoApi-HA` with category **Integration**.
 3. Search for **TecoApi**, click **Download**, and restart Home Assistant.
 
 ### Option 2: Manual Installation
 1. Download the latest release archive from GitHub Releases.
-2. Copy `custom_components/tecoapi` into your Home Assistant `<config>/custom_components/tecoapi` folder.
+2. Copy `custom_components/tecoapi` into `<config>/custom_components/tecoapi`.
 3. Restart Home Assistant.
 
 ---
@@ -124,8 +109,8 @@ Import only the standard Tecomat libraries required by the blocks you choose:
 2. **Step 1 — Connection**:
    - **PLC IP address or TecoApi URL**: enter a bare IP (`192.168.1.100`), hostname (`plc.local`), or full URL (`http://192.168.1.100/TecoApi/`).
    - **Username & Password**: credentials configured for TecoApi in Mosaic WebMaker.
-   - **Authentication method**: choose **Digest (recommended)** (password never sent in plaintext) or **Basic**.
-   - **Verify SSL certificate**: enable only if connecting via HTTPS with a trusted certificate.
+   - **Authentication method**: defaults to **Digest (recommended)** (password never sent in plaintext); switch to **Basic** if your WebMaker configuration requires Basic auth.
+   - **Verify SSL certificate**: defaults to **On** (applies to `https://` connections; disable only when connecting over HTTPS with a self-signed certificate).
    - **HTTP timeout**: default `5.0 s`.
 3. **Step 2 — Object Discovery** *(automatic when `GetList` or `fb_HAManifest` is present)*:
    - **Automatic via `GetList`**: If the PLC's `GetList` endpoint returns your `{PUBLIC_API}` variables, setup completes immediately in Step 1.
@@ -158,7 +143,7 @@ Open **Settings → Devices & Services → TecoApi → Configure** anytime to tu
 - **Manual update (when using uploaded `TecoApi.pub`)**:
   Go to **Settings → Devices & Services → TecoApi → ⋮ → Reconfigure** and upload the newly compiled `SendRoot/TecoApi.pub` (leave the password blank to keep your existing password). If you later add `Main.haManifest` (or trim your project so `GetList` succeeds), submitting Reconfigure without a file automatically upgrades to automatic discovery. Existing entity history and dashboards are preserved.
 - **Changed WebMaker credentials?**
-  When the PLC returns HTTP `401`/`403`, Home Assistant automatically triggers a **Re-authenticate** repair notification to update your username/password.
+  When the PLC returns HTTP `401` / `403.022`, Home Assistant automatically triggers a **Re-authenticate** repair notification to update your username/password (validated with a single `GetInfo` probe).
 
 ---
 
@@ -173,10 +158,10 @@ The integration inspects the JSON structure returned by `GetObject` and maps obj
 | **`switch`** | `fb_HARelay`, alarm PG outputs, cover `apiBlockLatched`, `apiHeatingSeason` | Pulse or latched switching, `outlet`/`switch` device classes, optional `Pulse duration` + `Run timed pulse` button. |
 | **`cover`** | `fb_HAJalousie` (`apiType := 'cover'`) | Open, Close, Stop, slat tilt step (`apiRotUp`/`apiRotDw`), closed-loop position slider (`apiSetPosition`), `Block controls` switch (`apiBlockLatched`), device classes (`blind`, `window`, `awning`, `shutter`, etc.). |
 | **`valve`** | `fb_HAWaterValve` (`apiClass := 'water'`) and `fb_HAValve` / `fb_HACHC0201FE` (`apiClass := 'heating'`) | Water shutoff valves (`OPEN`, `CLOSE`, `STOP`, position) and 0–100% proportional heating actuators (+ internal temp sensor & running diagnostic). |
-| **`alarm_control_panel`** | [`fb_HAJablotron`](plc_library/hardware/fb_HAJablotron.ST) or any custom alarm block (`apiSection1Armed` / `apiPG1Status` / `apiType := 'alarm'`) | Arm Away, Arm Home (`apiSectionXArmPart`), Disarm, custom section & PG names, consolidated Fire/Flood/Intruder/Panic/Fault sensors, and configurable `apiPerf*` door/gate sensors. |
+| **`alarm_control_panel`** | [`fb_HAJablotron`](plc_library/hardware/fb_HAJablotron.ST) or any custom alarm block (`apiSection1Armed` / `apiPG1Status` / `apiType := 'alarm'`) | Arm Away, Arm Home (`apiSectionXArmPart`), Disarm, custom section & PG names, consolidated Fire/Flood/Intruder/Panic/Fault sensors, configurable `apiPerf*` door/gate sensors, and full `apiComOk` bus-loss availability gating. |
 | **`sensor`** | `fb_HASensor*`, `fb_HAHeatingManager`, generic scalars, and **7 PLC Hub Diagnostics** from `GetInfo` | Temperature (`°C`), humidity (`%`), illuminance (`lx`), pressure (`bar`), distance (`cm`), Energy Dashboard `power`/`energy`/`voltage`/`current`/`frequency`, Heating Manager open area % & active zones, plus PLC mode, uptime, user program, Code/R/Retain memory %, and free internal storage. |
-| **`binary_sensor`** | `fb_HASensorPir`, `fb_HASensorLight` (`below threshold`), `fb_HAValve.apiRun`, `fb_HAHeatingManager` (`bypass`/`exercise`), alarm safety/doors, generic bools | Motion, door, garage door, smoke, moisture, safety, problem, running, and custom binary flags. |
-| **`event`** | `fb_HAButton` (`apiType := 'event'`) | `click` and `press` events with wrap-safe `USINT` counter delta (`count`, `delta`) and PLC reboot protection. |
+| **`binary_sensor`** | `fb_HASensorPir`, `fb_HASensorLight` (`below threshold`), `fb_HAValve.apiRun`, `fb_HAHeatingManager` (`bypass`/`exercise`), alarm safety/doors, generic bools | Motion, door, garage door, smoke, moisture, safety, problem, running, connectivity, and custom binary flags. |
+| **`event`** | `fb_HAButton` (`apiType := 'event'`) | `click` and `press` events with wrap-safe `USINT` counter delta (`count`, `delta`) and PLC reboot / outage suppression. |
 | **`button`** | `fb_HARelay.apiTriggerPulse`, `fb_HAButton.apiClick` / `apiPress` | Stateless PLC pulse triggers (`Run timed pulse`, virtual `Click` & `Long press`). |
 | **`number`** | `apiSetTemp`, `apiRoomCO2`, `apiMinOpenAreaPct`, `apiTimeLimitSec`, `apiPulseTimeSec`, `apiOffset`, `apiMinLevel`, `apiDelaySec` | Direct dashboard & automation numeric control with strict `int` serialization for `UINT`/`USINT` variables. |
 
@@ -186,43 +171,18 @@ The integration inspects the JSON structure returned by `GetObject` and maps obj
 
 ## Home Assistant Actions (Services)
 
-Four domain actions are registered at integration startup and available in **Developer Tools → Actions** and automations (omit `entry_id` when you have only one PLC):
+Four domain actions are registered at integration startup and available in **Developer Tools → Actions** and automations *(omit `entry_id` when you have only one PLC; when multiple PLCs are configured, select the target `entry_id` via the config entry picker)*:
 
-### `tecoapi.get_object`
-Read any `{PUBLIC_API}` variable or struct directly from the PLC and return its value:
-```yaml
-action: tecoapi.get_object
-data:
-  object: Main.lightLivingroom.apiOut
-response_variable: plc_result
-```
-
-### `tecoapi.put_object`
-Write a boolean, number, or string to any `{PUBLIC_API}` variable (uses nested `PutObject` JSON, or `SetObject` automatically for indexed array elements like `Main.arr[2]`):
-```yaml
-action: tecoapi.put_object
-data:
-  object: Main.crcLivingroom.apiRoomCO2
-  value: 650
-```
-
-### `tecoapi.pulse_object`
-Write `true` to a self-resetting PLC command boolean (e.g. `apiLightToggle`, `apiUp`, `apiTriggerPulse`):
-```yaml
-action: tecoapi.pulse_object
-data:
-  object: Main.lightLivingroom.apiLightToggle
-```
-
-### `tecoapi.refresh`
-Immediately refresh both fast and slow polling coordinators:
-```yaml
-action: tecoapi.refresh
-```
+| Action | Description |
+|---|---|
+| `tecoapi.get_object` | Read any `{PUBLIC_API}` variable or struct directly from the PLC and return `{"object", "value"}` via `response_variable`. |
+| `tecoapi.put_object` | Write a scalar value (boolean, finite number, or ASCII string up to 255 characters) to any `{PUBLIC_API}` variable (uses nested `PutObject` JSON, or `SetObject` automatically for indexed array elements like `Main.arr[2]`; rejects `null`, containers, non-finite floats, and non-ASCII strings). |
+| `tecoapi.pulse_object` | Write `true` to a self-resetting PLC command boolean (e.g. `apiLightToggle`, `apiUp`, `apiTriggerPulse`). |
+| `tecoapi.refresh` | Immediately refresh both fast and slow polling coordinators. |
 
 ---
 
-## Home Assistant Automation & Dashboard Snippets
+## Automation & Dashboard Snippets
 
 ### 1. Trigger an Automation on Wall Button Short Click or Long Press (`fb_HAButton`)
 ```yaml
@@ -306,16 +266,58 @@ actions:
       message: "{{ trigger.to_state.name }} changed to {{ trigger.to_state.state }}!"
 ```
 
-### 5. Read Any PLC Variable Directly in a Script (`response_variable`)
+### 5. Direct PLC Read, Write & Pulse Actions (`get_object` / `put_object` / `pulse_object`)
 ```yaml
 sequence:
   - action: tecoapi.get_object
     data:
       object: Main.heatingManager.apiOpenAreaPct
     response_variable: plc_area
+  - action: tecoapi.put_object
+    data:
+      object: Main.crcLivingroom.apiRoomCO2
+      value: 650
+  - action: tecoapi.pulse_object
+    data:
+      object: Main.lightLivingroom.apiLightToggle
   - action: persistent_notification.create
     data:
       message: "Current open heating floor area: {{ plc_area.value }}%"
+```
+
+### 6. Ready-to-Paste Lovelace Dashboard Card
+```yaml
+type: vertical-stack
+cards:
+  - type: thermostat
+    entity: climate.livingroom_thermostat
+  - type: horizontal-stack
+    cards:
+      - type: gauge
+        entity: sensor.heating_manager_open_floor_area
+        name: Open Heating Area
+        min: 0
+        max: 100
+      - type: gauge
+        entity: sensor.tecomat_cp2000_code_memory_used
+        name: PLC Code RAM
+        min: 0
+        max: 100
+        severity:
+          green: 0
+          yellow: 75
+          red: 90
+  - type: entities
+    title: Tecomat PLC & Home Controls
+    entities:
+      - entity: switch.heating_manager_heating_season
+      - entity: binary_sensor.heating_manager_heat_pump_bypass_active
+      - entity: light.living_light
+      - entity: cover.living_blind
+      - entity: alarm_control_panel.home_alarm_house
+      - entity: binary_sensor.home_alarm_panel_communication
+      - entity: sensor.tecomat_cp2000_plc_mode
+      - entity: sensor.tecomat_cp2000_plc_uptime
 ```
 
 ---
@@ -335,44 +337,50 @@ Ready-to-import, pure-ASCII Mosaic Structured Text (`.ST`) classes organized in 
 
 ## Edge Cases, Error Codes & Troubleshooting
 
-- **Download Diagnostics**: Go to **Settings → Devices & Services → TecoApi → ⋮ → Download diagnostics** to inspect poll latency (`last_poll_ms`), batch counts (`last_batch_count`), split counts (`total_batch_splits`), error counts, and entity totals (credentials, MAC, and serial number are automatically redacted).
+- **Download Diagnostics**: Go to **Settings → Devices & Services → TecoApi → ⋮ → Download diagnostics** to inspect poll latency (`last_poll_ms`), batch counts (`last_batch_count`), split counts (`total_batch_splits`), error counts, and entity totals (PLC URL, credentials, MAC, and serial number are automatically redacted).
 
 | Symptom / PLC Error | Cause | How to Fix |
 |---|---|---|
 | **`GetList` returns empty** (Step 2 appears) | CP-2000 `GetList` response buffer overflow (~1,000+ `{PUBLIC_API}` vars). | **Best**: add [`fb_HAManifest.ST`](plc_library/entities/fb_HAManifest.ST) (`haManifest : fb_HAManifest; haManifest();`) for password-protected unlimited auto-discovery + automatic HA reload on PLC upload. **Fallback**: upload `SendRoot/TecoApi.pub` in Step 2 or **Reconfigure**. |
 | **`500.011 Public file is too big`** | `SendRoot/TecoApi.pub` exceeded Tecomat's hard **128 KB** cap. | Replace local blind/display buttons with [`fb_HALocalButton.ST`](plc_library/entities/fb_HALocalButton.ST) (saves 7 vars / ~430 B per button) and use lean [`fb_HAJalousie.ST`](plc_library/entities/fb_HAJalousie.ST). Recompile in Mosaic and verify `SendRoot/TecoApi.pub` < 128 KB. |
 | **`Main.haManifest` found, `apiError = TRUE`** | `FileOpen` could not find `TecoApi.pub` in PLC flash. | Enable **Export files** + **Sending files to PLC** in Mosaic Project Manager, download to PLC, and check `Main.haManifest.lastErr` in Mosaic Watch (or upload `TecoApi.pub` manually). |
-| **`413.004 Too many variables`** | Batch exceeded PLC limit (`256` or `512` on CP-2xxx depending on FW; `128` on CP-1xxx/TC700). | Integration auto-splits batches and dynamically lowers its runtime cap to match the PLC's reported limit. On **CP-1xxx / TC700**, you can also set **Max leaf variables per GetObject batch** to `100` in **Configure**. If a single PLC struct exceeds the PLC limit, split it into sub-objects. |
-| **HTTP `401` / `403` (`401.020` / `401.023`)** | Credentials mismatch or Basic vs Digest mismatch in WebMaker. | Verify the TecoApi user/password in WebMaker and switch between **Digest** and **Basic** via **Reconfigure**. |
+| **`413.004 Too many variables`** | Batch exceeded PLC limit (`256` or `512` on CP-2xxx depending on FW; `128` on CP-1xxx/TC700). | Integration auto-splits batches, lowers its runtime cap dynamically, and automatically fetches flat oversized structs (e.g. 150-var `fb_HAJablotron` on CP-1xxx) via cached leaf batches when `TecoApi.pub` / `fb_HAManifest` discovery is used. |
+| **HTTP `401` / `403.022` (`401.020` / `401.023`)** | Credentials mismatch or Basic vs Digest mismatch in WebMaker. | Verify the TecoApi user/password in WebMaker and switch between **Digest** and **Basic** via **Reconfigure**. |
 | **`400.015` on `tecoapi.put_object`** | Float sent to a `UINT`/`USINT`/`INT` PLC variable (e.g. `10.0` instead of `10`). | Pass an integer (`10`) for integer PLC variables. Built-in HA entities enforce strict integer typing automatically. |
 | **Renamed a PLC variable** | Old path returns `400.005` (`Variable '...' is not found`). | Healthy batches keep updating (missing path is quarantined for 5 min). With `fb_HAManifest` / `GetList`, HA auto-reloads on the next `userProg.stamp` change; otherwise upload the fresh `TecoApi.pub` via **Reconfigure**. |
-| **Jablotron panel goes `Unavailable` after 4 h** | Missing Tecomat `TXF 689 14 AP JABLOTRON LICENCE` profile (or RS-485 fault). | Check `binary_sensor.*_panel_communication` and `alarm.errTxt` in Mosaic; install the `TXF 689 14` profile for continuous operation (**TXV 003 86 p. 4**). |
+| **Jablotron entities go `Unavailable` after 4 h** | Missing Tecomat `TXF 689 14 AP JABLOTRON LICENCE` profile (or RS-485 fault). | Check `binary_sensor.*_panel_communication`, `binary_sensor.*_communication_error`, and `alarm.errTxt` in Mosaic; install the `TXF 689 14` profile for continuous operation (**TXV 003 86 p. 4**). |
 | **Reduce HTTP payload size by ~30–40%** | TecoApi pretty-prints JSON by default. | On Foxtrot 2 FW v7.6+ (`SysLib` v5.3+), add `UNFORMATTED_API_JSON := true;` (`%S355.4`) in `prgMain.ST`. |
 
 ---
 
-## Security Best Practices
+## Security Best Practices & Limitations
 
-1. **Use Digest Authentication**: Select **Digest (recommended)** during setup so your TecoApi password is never transmitted in plaintext over your LAN.
-2. **Never copy `TecoApi.pub` into `//WWW/`**: Foxtrot WebMaker login does not protect static files in `//WWW/`. Use [`fb_HAManifest.ST`](plc_library/entities/fb_HAManifest.ST) instead — it serves `TecoApi.pub` strictly behind TecoApi authentication.
-3. **Network isolation**: Keep your PLC on a trusted local VLAN with no direct port forwarding from the internet. Use HTTPS if you front TecoApi with a reverse proxy.
-4. **Alarm panel access control**: `fb_HAJablotron` stores the Jablotron `userCode` inside the PLC so Home Assistant can arm/disarm without prompting for a PIN on every click. Restrict Home Assistant user/dashboard access accordingly if you expose alarm controls on wall tablets.
+1. **Use Digest Authentication & TLS Verification**: New entries default to **Digest** authentication (so your TecoApi password is never transmitted in plaintext over your LAN) and **Verify SSL certificate = On** for `https://` endpoints.
+2. **Never Copy `TecoApi.pub` into `//WWW/`**: Foxtrot WebMaker login does **not** protect static files in `//WWW/`. Use [`fb_HAManifest.ST`](plc_library/entities/fb_HAManifest.ST) instead — it serves `TecoApi.pub` strictly behind TecoApi authentication (with a 256-page / ~983 KB client safety cap, well above Tecomat's hard 128 KB `TecoApi.pub` limit).
+3. **Network Isolation (VLAN)**: Native TecoApi on port `80` has no TLS encryption. Keep your PLC on a trusted local LAN/VLAN with **no internet port forwarding** (or front it with an HTTPS reverse proxy).
+4. **Alarm Panel & Direct PLC Write Actions**: `fb_HAJablotron` stores the Jablotron `userCode` inside the PLC so Home Assistant can arm/disarm without prompting for a PIN on every click, and `tecoapi.put_object` / `tecoapi.pulse_object` allow authorized Home Assistant users and dashboards to write directly to any `{PUBLIC_API}` variable exposed by the PLC. Restrict Home Assistant user/tablet access accordingly and only annotate variables with `{PUBLIC_API}` that Home Assistant is allowed to control.
+5. **Known Limitations**:
+   - **128 KB `TecoApi.pub` PLC cap (`500.011`)**: Tecomat firmware enforces a hard 128 KB limit on `TecoApi.pub`; use `fb_HALocalButton` for local switches to stay comfortably under the limit.
+   - **String write encoding**: Tecomat TecoApi accepts ASCII strings up to 255 characters on writes; non-ASCII strings, `null`, and nested objects/lists are rejected with a validation error.
+   - **Local polling model**: TecoApi is HTTP pull-based (`local_polling`); interactive responsiveness relies on the dual-tier coordinator (2 s fast / 15 s slow) plus immediate post-write verification reads.
 
 ---
 
 ## Development & Testing
 
-Run the standalone unit test & ST static verification suite (Python 3.12+, no Home Assistant Core installation required):
+Run linting, static ST checks, unit tests, and real `aiohttp` loopback server wire tests (Python 3.12+, no Home Assistant Core installation required):
 
 ```bash
+pip install ruff aiohttp
+ruff check custom_components tests
 python -m unittest discover -s tests -v
 ```
 
-Run linting with Ruff:
+To also run the real Home Assistant Core integration smoke tests locally (Python 3.14+, executed automatically in GitHub Actions):
 
 ```bash
-pip install ruff
-ruff check custom_components tests
+pip install pytest-homeassistant-custom-component
+pytest tests/test_ha_integration.py -v
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
@@ -392,5 +400,3 @@ Copyright (C) 2026 Tomas Hubik
 This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) for full terms.
 
 Any fork, modification, or derivative work (including network/hosted services based on this code) **must remain open-source under the same AGPL-3.0 license** with full source code made freely available to all users. No one may take this code and close it into proprietary software.
-
-*Disclaimer: This is an independent community project and is not affiliated with or endorsed by Teco a.s.*

@@ -1,4 +1,8 @@
-"""Climate platform for TecoApi (C-RC-0003R room thermostats)."""
+"""Climate platform for TecoApi (C-RC-0003R room thermostats).
+
+Copyright (C) 2026 Tomas Hubik
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 
 from __future__ import annotations
 
@@ -16,7 +20,9 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import TecoApiConfigEntry
 from .discovery import ClimateDescriptor
-from .entity import TecoApiEntity
+from .entity import TecoApiEntity, validate_finite_float
+
+PARALLEL_UPDATES = 0
 
 try:
     from homeassistant.components.climate import ClimateServiceArgument
@@ -197,8 +203,9 @@ class TecoApiClimate(TecoApiEntity, ClimateEntity):
 
         temp = kwargs.get(ATTR_TEMPERATURE)
         if temp is not None:
+            validated = validate_finite_float(temp, field_name="temperature")
             clamped = float(
-                max(self._climate.min_temp, min(self._climate.max_temp, float(temp)))
+                max(self._climate.min_temp, min(self._climate.max_temp, validated))
             )
             writes[self._climate.target_write_path] = clamped
             optimistic[self._climate.target_read_path] = clamped

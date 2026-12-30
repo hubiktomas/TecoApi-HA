@@ -10,9 +10,14 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 4
 
-[*.{json,yml,yaml,ST}]
+[*.{json,yml,yaml}]
 indent_style = space
 indent_size = 2
+
+[*.ST]
+indent_style = space
+indent_size = 2
+end_of_line = crlf
 
 [*.md]
 trim_trailing_whitespace = false

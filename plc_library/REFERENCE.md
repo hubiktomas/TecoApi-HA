@@ -417,7 +417,7 @@ Central 1–16 zone equitherm heat-pump coordinator (leave unused array indices 
 | `bypassActive` | `BOOL` | `TRUE` when anti-cycling bypass actually increased valve openings. |
 | `activeZonesCount` | `USINT` | Count of zones actively calling for heat. |
 | `exerciseActive` | `BOOL` | `TRUE` while summer anti-seize exercise is running. |
-| `heatDemandOut` | `BOOL` | `heatingSeason AND (activeZonesCount > 0)` — optional dry-contact demand output for your heat pump. |
+| `heatDemandOut` | `BOOL` | `activeZonesCount > 0` — optional dry-contact demand output for your heat pump (stays active during summer frost protection when any zone calls for heat). |
 
 #### `{PUBLIC_API}` Variables (9)
 `apiName` (R), `apiType` (`'heating_manager'`), `apiArea` (R), `apiHeatingSeason` (R/W Shadow-Copy `switch`), `apiMinOpenAreaPct` (R/W Shadow-Copy `number` slider `0..80%`), `apiOpenAreaPct` (R `sensor`), `apiBypassActive` (R `binary_sensor`), `apiActiveZones` (R `sensor`), `apiExerciseActive` (R diagnostic `binary_sensor`).
@@ -568,7 +568,7 @@ Hydraulic/water pressure sensor with built-in 100 ms-clocked 1st-order EMA low-p
 ### `fb_HAManifest`
 **File**: [`entities/fb_HAManifest.ST`](entities/fb_HAManifest.ST) · **Requires**: `FileLib` (`FileOpen`, `FileSize`, `FileSetPos`, `FileRead`, `FileClose`, `GetLastErr`) · **HA Entities**: None (internal authenticated discovery server)
 
-Password-protected, unlimited-size `TecoApi.pub` manifest server. Overcomes the CP-2000 `GetList` empty-response limit **without** copying `TecoApi.pub` into the unauthenticated `//WWW/` directory. Reads `TecoApi.pub` directly from PLC flash in 3,840-byte pure-ASCII pages (`16 x STRING[240]`, mapping `LF` → `'|'`) on boot and whenever Home Assistant writes a new `apiReqPage` index, closing the file handle immediately after each page read (zero continuous scan overhead). Up to 65,534 pages (~251 MB).
+Password-protected, unlimited-size `TecoApi.pub` manifest server. Overcomes the CP-2000 `GetList` empty-response limit **without** copying `TecoApi.pub` into the unauthenticated `//WWW/` directory. Reads `TecoApi.pub` directly from PLC flash in 3,840-byte pure-ASCII pages (`16 x STRING[240]`, mapping `LF` → `'|'`) on boot and whenever Home Assistant writes a new `apiReqPage` index, closing the file handle immediately after each page read (zero continuous scan overhead). The PLC block indexes up to 65,534 pages, while the HA client enforces a 256-page (~983 KB) safety ceiling — well above Tecomat's hard 128 KB `TecoApi.pub` cap (`500.011`).
 
 > **Recommended instance name**: declare `haManifest : fb_HAManifest;` in `prgMain` and call `haManifest();` unconditionally so Home Assistant auto-discovers it at `Main.haManifest` during Step 1 setup and automatically reloads entities whenever `userProg.stamp` changes after a PLC upload.
 
@@ -683,11 +683,11 @@ Complete, universal Jablotron **JA-107K** alarm panel wrapper with built-in Home
 - PG states (`PG{1..7}Status`) and mapped peripherals (`perf{1..5}Open`).
 
 #### `{PUBLIC_API}` Variables (150)
-- Metadata & link health: `apiName`, `apiType` (`'alarm'`), `apiArea`, `apiComOk` (R — marks HA alarm panels `Unavailable` and drives the `Panel communication` diagnostic sensor if RS-485 drops or the 4-hour `TXF 689 14` license expires), `apiCommErr` (R — `Communication error` diagnostic sensor), `apiSection{1..5}Name`/`Enabled`, `apiPG{1..7}Name`/`Enabled`, `apiPerf{1..5}Name`/`Class`/`Enabled`.
+- Metadata & link health: `apiName`, `apiType` (`'alarm'`), `apiArea`, `apiComOk` (R — marks all operational Jablotron alarm panels, safety sensors, peripherals, and PG switches `Unavailable` while driving the `Panel communication` diagnostic sensor if RS-485 drops or the 4-hour `TXF 689 14` license expires), `apiCommErr` (R — `Communication error` diagnostic sensor), `apiSection{1..5}Name`/`Enabled`, `apiPG{1..7}Name`/`Enabled`, `apiPerf{1..5}Name`/`Class`/`Enabled`.
 - Pulse commands: `apiSection{1..5}Arm`, `ArmPart` (unlocks `ARM_HOME`), `Disarm`, `apiPG{1..7}On`, `Off`.
 - Telemetry: `apiSection{1..5}*` status & safety flags, `apiPG{1..7}Status`, `apiPerf{1..5}Open` (legacy `apiPerfMainDoorOpen`-style booleans are also supported by `discovery.py`).
 
 > **Notes (TXV 003 86)**:
 > - Jablotron `JA-121T` refreshes peripheral (`prfState` / `perf1..5Open`) states every **10 seconds**.
 > - `JablotronLib` requires the Tecomat **`TXF 689 14 AP JABLOTRON LICENCE`** profile on the PLC (without it, communication stops after 4 hours; `apiComOk` immediately flags this in Home Assistant).
-> - Because `fb_HAJablotron` exposes 150 `{PUBLIC_API}` variables (~11 KB in `TecoApi.pub`, polled on the fast tier), enabling `UNFORMATTED_API_JSON := true;` (`%S355.4` on Foxtrot 2 FW v7.6+) cuts its HTTP payload size by ~35%.
+> - Because `fb_HAJablotron` exposes 150 `{PUBLIC_API}` variables (~11 KB in `TecoApi.pub`, polled on the fast tier), enabling `UNFORMATTED_API_JSON := true;` (`%S355.4` on Foxtrot 2 FW v7.6+) cuts its HTTP payload size by ~35%. On 128-variable Foxtrot `CP-1xxx` / `TC700` PLCs, the integration automatically fetches `fb_HAJablotron` via batched leaf paths whenever `TecoApi.pub` / `fb_HAManifest` discovery is used.

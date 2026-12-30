@@ -36,6 +36,12 @@ class TestMosaicStLibrary(unittest.TestCase):
         for path in st_files:
             raw = path.read_bytes()
             self.assertTrue(all(b <= 127 for b in raw), f"Non-ASCII byte in {path.name}")
+            # Mosaic IDE expects CRLF line endings in all .ST files
+            self.assertNotIn(
+                b"\n",
+                raw.replace(b"\r\n", b""),
+                f"Bare LF line ending found in {path.name}",
+            )
             src = raw.decode("ascii")
             self.assertEqual(
                 src.count("(*"),
@@ -127,71 +133,93 @@ class TestMosaicStLibrary(unittest.TestCase):
             ex_txt = _strip_comments(ex.read_text(encoding="ascii"))
             self.assertNotIn("stop := btn", ex_txt)
 
-    def test_shadow_copy_slow_ramp_not_missed(self) -> None:
-        """Simulate fb_HAValve slow ramp (<0.1%/scan over 400 scans) with fixed _prevPlcSetPos."""
-        target = 50.0
-        prev_plc = 50.0
-        prev_api = 50.0
-        api_pos = 50.0
+    def test_st_safety_invariants_jablotron_valve_heating_and_examples(self) -> None:
+        """TA-014, TA-022, TA-028: Static AST-level invariant checks on real .ST source files."""
+        # 1. fb_HAJablotron.ST: flood inputs updated outside com_ok, _lastErr cleared on recovery,
+        #    and PG/section commands gated inside IF _jab107.com_ok THEN
+        jab = _strip_comments(
+            (PLC_LIB / "hardware" / "fb_HAJablotron.ST").read_text(encoding="ascii")
+        )
+        # Command writes must be inside IF _jab107.com_ok THEN block before _jab107(...) call
+        before_call = jab.split("_jab107(", 1)[0]
+        self.assertRegex(
+            before_call,
+            re.compile(
+                r"IF\s+_jab107\.com_ok\s+THEN.*?_jabData\.pgm\.pg\[1\]\.turnOn.*?_jabData\.section\[5\]\.control\.unset.*?END_IF;",
+                re.S,
+            ),
+            msg="Jablotron PG/section commands must be gated by IF _jab107.com_ok THEN",
+        )
+        after_call = jab.split("_jab107(", 1)[1]
+        # Inside IF _jab107.com_ok THEN: _lastErr := '' must clear stale error text
+        self.assertRegex(
+            after_call,
+            re.compile(r"IF\s+_jab107\.com_ok\s+THEN\s*_lastErr\s*:=\s*'';", re.S),
+            msg="fb_HAJablotron must clear _lastErr when com_ok recovers",
+        )
+        # All 5 sectionNFloodAlarm assignments must appear AFTER the ELSE _lastErr := _jab107.err_txt; END_IF;
+        after_com_block = after_call.split("_lastErr := _jab107.err_txt;", 1)[1]
+        for idx in range(1, 6):
+            self.assertIn(
+                f"section{idx}FloodAlarm    := section{idx}FloodIn;",
+                after_com_block,
+                f"section{idx}FloodAlarm must update outside IF _jab107.com_ok THEN",
+            )
+            self.assertIn(
+                f"apiSection{idx}FloodAlarm := section{idx}FloodAlarm;",
+                after_com_block,
+            )
 
-        # Ramp setPosition by 0.05/scan from 50.0 -> 70.0 (400 scans)
-        for step in range(1, 401):
-            set_pos = 50.0 + step * 0.05
-            if abs(api_pos - prev_api) > 0.1:
-                target = max(min(api_pos, 100.0), 0.0)
-            elif abs(set_pos - prev_plc) > 0.1:
-                target = max(min(set_pos, 100.0), 0.0)
-                prev_plc = set_pos  # Only updated when accepted!
-            api_pos = target
-            prev_api = target
+        # 2. fb_HAValve.ST: _prevPlcSetPos updated inside ELSIF branch (preserves slow ramps)
+        valve_st = _strip_comments(
+            (PLC_LIB / "entities" / "fb_HAValve.ST").read_text(encoding="ascii")
+        )
+        self.assertRegex(
+            valve_st,
+            re.compile(
+                r"ELSIF\s+ABS\(setPosition\s*-\s*_prevPlcSetPos\).*?_prevPlcSetPos\s*:=\s*setPosition;",
+                re.S,
+            ),
+        )
 
-        self.assertAlmostEqual(target, 70.0, delta=0.11)
+        # 3. fb_HARoomHeating.ST: 0.3 C floor overtemp release hysteresis
+        room_heat = _strip_comments(
+            (PLC_LIB / "entities" / "fb_HARoomHeating.ST").read_text(encoding="ascii")
+        )
+        self.assertIn("maxFloorTemp - 0.3", room_heat)
 
-    def test_room_heating_floor_overtemp_hysteresis(self) -> None:
-        """Simulate fb_HARoomHeating 0.3 C latch hysteresis around maxFloorTemp = 27.0 C."""
-        overtemp = False
+        # 4. fb_HAHeatingManager.ST: Schmitt-trigger hysteresis & frost-aware heatDemandOut
+        hm_st = _strip_comments(
+            (PLC_LIB / "entities" / "fb_HAHeatingManager.ST").read_text(encoding="ascii")
+        )
+        for token in ("_bypassLatched", "_fillOpenArea", "_releaseOpenArea", "heatDemandOut := (_actCnt > 0);"):
+            self.assertIn(token, hm_st)
 
-        def step(floor_temp: float) -> bool:
-            nonlocal overtemp
-            if floor_temp >= 27.0:
-                overtemp = True
-            elif floor_temp <= 26.7:
-                overtemp = False
-            return overtemp
-
-        self.assertFalse(step(26.95))
-        self.assertTrue(step(27.00))
-        # Hovering at 26.95..26.75 must NOT chatter back off
-        self.assertTrue(step(26.95))
-        self.assertTrue(step(26.75))
-        # Releases cleanly at <= 26.70
-        self.assertFalse(step(26.70))
-
-    def test_heating_manager_schmitt_hysteresis_and_deadband(self) -> None:
-        """Verify Schmitt-trigger bypass hysteresis (35% latch / 36.5% fill / 38% release)."""
-        total_area = 100.0
-        target_area = 35.0
-        fill_area = 36.5
-        release_area = 38.0
-        latched = False
-
-        def step(raw_open: float) -> tuple[bool, float]:
-            nonlocal latched
-            if raw_open < target_area:
-                latched = True
-            elif raw_open >= release_area:
-                latched = False
-            if latched and raw_open < fill_area:
-                return True, fill_area
-            return latched, raw_open
-
-        # Drops below 35% -> latches and fills to 36.5%
-        self.assertEqual(step(34.5), (True, 36.5))
-        # Raw hovers slightly above 35% (35.5%) -> stays latched at 36.5% (no chatter!)
-        self.assertEqual(step(35.5), (True, 36.5))
-        # Raw exceeds 38% -> releases cleanly
-        self.assertEqual(step(38.5), (False, 38.5))
-        self.assertEqual(total_area, 100.0)
+        # 5. prgMain_heating_example.ST: declares every FB instance it invokes
+        heat_ex = (PLC_LIB / "examples" / "prgMain_heating_example.ST").read_text(
+            encoding="ascii"
+        )
+        for inst in (
+            "haManifest",
+            "heatingManager",
+            "crcLiving",
+            "crcBath",
+            "crcBed",
+            "heatLiving",
+            "heatBath",
+            "heatBed",
+            "valveLiving",
+            "valveBath",
+            "valveBed",
+            "btnBlindLivingUp",
+            "btnBlindLivingDown",
+            "blindLiving",
+        ):
+            self.assertRegex(
+                heat_ex,
+                rf"\b{inst}\s*:\s*fb_HA",
+                f"prgMain_heating_example.ST missing VAR declaration for {inst}",
+            )
 
     def test_manifest_chunking_and_sanitization_roundtrip(self) -> None:
         """Simulate fb_HAManifest.ST 3,840-byte paging & ASCII sanitization -> parse_tecoapi_pub."""

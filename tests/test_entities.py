@@ -24,6 +24,7 @@ from homeassistant.core import HomeAssistant  # noqa: E402
 from homeassistant.exceptions import (  # noqa: E402
     ConfigEntryAuthFailed,
     HomeAssistantError,
+    ServiceValidationError,
 )
 from homeassistant.helpers.update_coordinator import UpdateFailed  # noqa: E402
 
@@ -151,8 +152,6 @@ class TestTecoApiEntities(unittest.IsolatedAsyncioTestCase):
                 "apiRotDw": False,
                 "apiOutUp": False,
                 "apiOutDw": True,
-                "apiSigUp": False,
-                "apiSigDw": False,
                 "apiPosit": 25,  # 25% down on fb_iJalousie -> 75% open in HA
             }
         }
@@ -219,7 +218,7 @@ class TestTecoApiEntities(unittest.IsolatedAsyncioTestCase):
                     "apiName": "Valve zone 1",
                     "apiType": "valve",
                     "apiClass": "heating",
-                    "apiSetPosition": -1.0,
+                    "apiSetPosition": 40.0,
                     "apiCurrentPosition": 40.0,
                     "apiOut": 40.0,
                     "apiRun": False,
@@ -640,9 +639,8 @@ class TestTecoApiEntities(unittest.IsolatedAsyncioTestCase):
                 "apiRotUp": False,
                 "apiRotDw": False,
                 "apiSetPosition": 50,
-                "apiSetTiltPosition": 20,
-                "apiSigUp": True,
-                "apiSigDw": False,
+                "apiOutUp": False,
+                "apiOutDw": False,
                 "apiPosit": 0,
             },
             "Main.light1": {
@@ -746,19 +744,26 @@ class TestTecoApiEntities(unittest.IsolatedAsyncioTestCase):
         co2 = TecoApiNumber(entry, coord, co2_desc, SAMPLE_GET_INFO)
         self.assertIsNone(co2.native_value)
 
-        # M13: cover invert_position=False respects apiSigUp as closed + open/close/set_position/tilt
+        # TA-020: cover invert_position=False swaps Up/Dw so open moves toward 100% and close toward 0%
         cover = TecoApiCover(
             entry, coord, disc.covers[0], SAMPLE_GET_INFO, invert_position=False
         )
         self.assertTrue(cover.is_closed)
         self.assertIsNotNone(cover.extra_state_attributes)
         await cover.async_open_cover()
+        self.assertEqual(client.writes[-1], {"Main.blind.apiDw": True})
+        self.assertTrue(cover.is_opening)
+        self.assertFalse(cover.is_closing)
         await cover.async_close_cover()
+        self.assertEqual(client.writes[-1], {"Main.blind.apiUp": True})
+        self.assertTrue(cover.is_closing)
+        self.assertFalse(cover.is_opening)
+        await cover.async_open_cover_tilt()
+        self.assertEqual(client.writes[-1], {"Main.blind.apiRotDw": True})
         await cover.async_close_cover_tilt()
+        self.assertEqual(client.writes[-1], {"Main.blind.apiRotUp": True})
         await cover.async_set_cover_position(position=60)
         self.assertEqual(client.writes[-1], {"Main.blind.apiSetPosition": 60})
-        await cover.async_set_cover_tilt_position(tilt_position=30)
-        self.assertEqual(client.writes[-1], {"Main.blind.apiSetTiltPosition": 30})
 
         # Latched switch write + water/heating valve commands
         sw = TecoApiSwitch(entry, coord, disc.switches[0], SAMPLE_GET_INFO)
@@ -784,18 +789,288 @@ class TestTecoApiEntities(unittest.IsolatedAsyncioTestCase):
         await heat.async_close_valve()
         self.assertEqual(client.writes[-1], {"Main.chc.valve.apiSetPosition": 0.0})
 
-        # H3: rapid double-write cancels task T1 without popping task T2 from _pending_refresh_tasks
+        # H3 & TA-024: rapid double-write cancels t1 cleanly (cancelled() is True) without popping t2
         coord._schedule_object_refresh("Main.light1", delay=0.05)
         t1 = coord._pending_refresh_tasks["Main.light1"]
         coord._schedule_object_refresh("Main.light1", delay=0.05)
         t2 = coord._pending_refresh_tasks["Main.light1"]
         self.assertIsNot(t1, t2)
-        await asyncio.sleep(0.01)  # Let cancelled t1 run its finally block
+        await asyncio.sleep(0.01)  # Let cancelled t1 finish cleanly
+        self.assertTrue(t1.cancelled())
         self.assertIs(coord._pending_refresh_tasks.get("Main.light1"), t2)
         await asyncio.sleep(0.08)  # Let t2 complete cleanly
         self.assertNotIn("Main.light1", coord._pending_refresh_tasks)
 
         coord.async_cancel_pending_refreshes()
+
+    async def test_non_finite_writes_rejected_with_service_validation_error(self) -> None:
+        """TA-004: NaN / +/-inf raise ServiceValidationError on number, climate, valve, and cover."""
+        data = {
+            "Main.crc": {
+                "apiName": "Room",
+                "apiSetTemp": 22.0,
+                "apiRoomCO2": 500.0,
+                "roomTemp": {
+                    "apiName": "T",
+                    "apiType": "sensor",
+                    "apiClass": "temperature",
+                    "apiValue": 21.0,
+                    "apiUnits": "C",
+                },
+                "roomHumidity": {
+                    "apiName": "H",
+                    "apiType": "sensor",
+                    "apiClass": "humidity",
+                    "apiValue": 50.0,
+                    "apiUnits": "%",
+                },
+            },
+            "Main.chc": {
+                "apiName": "Valve",
+                "valve": {
+                    "apiName": "Valve",
+                    "apiType": "valve",
+                    "apiClass": "heating",
+                    "apiCurrentPosition": 40.0,
+                    "apiOut": 40.0,
+                    "apiRun": False,
+                },
+                "internalTemp": {
+                    "apiName": "T",
+                    "apiType": "sensor",
+                    "apiClass": "temperature",
+                    "apiValue": 24.0,
+                    "apiUnits": "C",
+                },
+            },
+            "Main.blind": {
+                "apiName": "Blind",
+                "apiType": "cover",
+                "apiClass": "blind",
+                "apiSetPosition": 50,
+                "apiPosit": 50,
+            },
+        }
+        entry, client, coord = self._make_coord(data)
+        disc = discover_entities(data)
+
+        co2 = TecoApiNumber(
+            entry,
+            coord,
+            next(n for n in disc.numbers if n.key.endswith(".apiRoomCO2")),
+            SAMPLE_GET_INFO,
+        )
+        clim = TecoApiClimate(entry, coord, disc.climates[0], SAMPLE_GET_INFO)
+        valve = TecoApiHeatingValve(entry, coord, disc.valves[0], SAMPLE_GET_INFO)
+        cover = TecoApiCover(
+            entry, coord, disc.covers[0], SAMPLE_GET_INFO, invert_position=True
+        )
+
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            with self.assertRaises(ServiceValidationError):
+                await co2.async_set_native_value(bad)
+            with self.assertRaises(ServiceValidationError):
+                await clim.async_set_temperature(temperature=bad)
+            with self.assertRaises(ServiceValidationError):
+                await valve.async_set_valve_position(bad)
+            with self.assertRaises(ServiceValidationError):
+                await cover.async_set_cover_position(position=bad)
+        self.assertEqual(client.writes, [])
+
+    async def test_jablotron_com_ok_gates_all_operational_entities_but_not_diagnostics(
+        self,
+    ) -> None:
+        """TA-012: RS-485 outage marks sections, safety, doors & PGs unavailable; diagnostics stay up."""
+        data = {
+            "Main.jab": {
+                "apiType": "alarm",
+                "apiComOk": True,
+                "apiCommErr": False,
+                "apiSection1Armed": False,
+                "apiSection1Ready": True,
+                "apiSection1FireAlarm": False,
+                "apiPG1Status": False,
+                "apiPerf1Enabled": True,
+                "apiPerf1Open": False,
+            }
+        }
+        entry, _client, coord = self._make_coord(data)
+        disc = discover_entities(data)
+        dev = disc.devices["Main.jab"]
+
+        alarm = TecoApiJablotronSection(entry, coord, disc.alarms[0], SAMPLE_GET_INFO, dev)
+        pg_sw = TecoApiSwitch(entry, coord, disc.switches[0], SAMPLE_GET_INFO, dev)
+        fire_bs = TecoApiBinarySensor(
+            entry,
+            coord,
+            next(b for b in disc.binary_sensors if b.key == "Main.jab.fire_alarm"),
+            SAMPLE_GET_INFO,
+            dev,
+        )
+        perf_bs = TecoApiBinarySensor(
+            entry,
+            coord,
+            next(b for b in disc.binary_sensors if b.key == "Main.jab.perf_1"),
+            SAMPLE_GET_INFO,
+            dev,
+        )
+        com_ok_bs = TecoApiBinarySensor(
+            entry,
+            coord,
+            next(b for b in disc.binary_sensors if b.key == "Main.jab.apiComOk"),
+            SAMPLE_GET_INFO,
+            dev,
+        )
+        comm_err_bs = TecoApiBinarySensor(
+            entry,
+            coord,
+            next(b for b in disc.binary_sensors if b.key == "Main.jab.apiCommErr"),
+            SAMPLE_GET_INFO,
+            dev,
+        )
+
+        # Online -> everything available
+        for ent in (alarm, pg_sw, fire_bs, perf_bs, com_ok_bs, comm_err_bs):
+            self.assertTrue(ent.available)
+
+        # Bus drop -> all operational entities unavailable; diagnostics stay available
+        coord.data["Main.jab"]["apiComOk"] = False
+        coord.data["Main.jab"]["apiCommErr"] = True
+        for ent in (alarm, pg_sw, fire_bs, perf_bs):
+            self.assertFalse(ent.available)
+        self.assertTrue(com_ok_bs.available)
+        self.assertFalse(com_ok_bs.is_on)
+        self.assertTrue(comm_err_bs.available)
+        self.assertTrue(comm_err_bs.is_on)
+
+    async def test_write_preempting_inflight_poll_not_overwritten_by_stale_snapshot(
+        self,
+    ) -> None:
+        """TA-015: A write during an in-flight poll refreshes affected paths before poll returns."""
+        poll_started = asyncio.Event()
+        release_poll = asyncio.Event()
+        plc_state = {"apiOut": False}
+
+        class _RacingClient:
+            async def async_get_objects(self, paths: list[str]) -> dict:
+                if not poll_started.is_set():
+                    stale = {"Main.light": dict(plc_state)}
+                    poll_started.set()
+                    await release_poll.wait()
+                    return stale
+                return {"Main.light": dict(plc_state)}
+
+            async def async_put_objects(self, values: dict) -> None:
+                plc_state["apiOut"] = True
+
+            async def async_get_object(self, path: str):
+                return dict(plc_state)
+
+        hass = HomeAssistant()
+        entry = ConfigEntry(entry_id="race_1", title="Tecomat")
+        coord = TecoApiCoordinator(
+            hass,
+            entry,
+            _RacingClient(),  # type: ignore[arg-type]
+            ["Main.light"],
+            tier="fast",
+            update_interval=timedelta(seconds=2),
+            initial_data={"Main.light": {"apiOut": False}},
+        )
+
+        poll_task = asyncio.create_task(coord._async_update_data())
+        await poll_started.wait()
+        await coord.async_write_and_refresh(
+            {"Main.light.apiLightOn": True},
+            poll_path="Main.light",
+            optimistic={"Main.light.apiOut": True},
+        )
+        release_poll.set()
+        final_data = await poll_task
+        # Stale False snapshot from before the write MUST NOT win over fresh True state
+        self.assertTrue(final_data["Main.light"]["apiOut"])
+        coord.async_cancel_pending_refreshes()
+
+    async def test_button_reboot_wrap_250_to_0_fires_zero_spurious_events(self) -> None:
+        """TA-019: PLC reboot (uptime drop or poll failure) with counter 250 -> 0 fires 0 events."""
+        data = {
+            "Main.btn": {
+                "apiName": "Wall button",
+                "apiType": "event",
+                "apiClass": "button",
+                "apiClickCnt": 250,
+                "apiPressCnt": 252,
+            }
+        }
+        hass = HomeAssistant()
+        entry = ConfigEntry(entry_id="reb_1", title="Tecomat")
+
+        class _RebootClient:
+            def __init__(self) -> None:
+                self.fail = False
+                self.uptime = 86400
+
+            async def async_get_objects(self, paths: list[str]) -> dict:
+                if self.fail:
+                    raise TecoApiConnectionError("rebooting")
+                return {p: dict(data[p]) for p in paths if p in data}
+
+            async def async_get_info(self) -> dict:
+                return {
+                    "api": {"version": "TecoApi v1.0.2"},
+                    "plc": {"uptime_s": str(self.uptime)},
+                }
+
+        rclient = _RebootClient()
+        fast = TecoApiCoordinator(
+            hass,
+            entry,
+            rclient,  # type: ignore[arg-type]
+            ["Main.btn"],
+            tier="fast",
+            update_interval=timedelta(seconds=2),
+            initial_data={"Main.btn": dict(data["Main.btn"])},
+        )
+        slow = TecoApiCoordinator(
+            hass,
+            entry,
+            rclient,  # type: ignore[arg-type]
+            [],
+            tier="slow",
+            update_interval=timedelta(seconds=15),
+            include_info=True,
+            initial_data={},
+            initial_info=SAMPLE_GET_INFO,
+            on_plc_restart=fast.mark_plc_restart,
+        )
+        disc = discover_entities(data)
+        btn = TecoApiButtonEvent(entry, fast, disc.events[0], SAMPLE_GET_INFO)
+
+        # Case 1: Poll fails while PLC reboots, then returns with counters reset to 0 (250->0 delta=6!)
+        rclient.fail = True
+        with self.assertRaises(UpdateFailed):
+            await fast._async_update_data()
+        rclient.fail = False
+        data["Main.btn"]["apiClickCnt"] = 0
+        data["Main.btn"]["apiPressCnt"] = 0
+        fast.data = await fast._async_update_data()
+        btn._handle_coordinator_update()
+        self.assertEqual(getattr(btn, "fired_events", []), [])
+        self.assertEqual(btn._last_click_cnt, 0)
+
+        # Case 2: Fast reboot missed by fast poll, detected via slow coordinator uptime_s drop!
+        btn._last_click_cnt = 250
+        rclient.uptime = 12  # Dropped from 86400 -> 12
+        await slow._async_update_data()
+        fast.data["Main.btn"]["apiClickCnt"] = 0
+        btn._handle_coordinator_update()
+        self.assertEqual(getattr(btn, "fired_events", []), [])
+        self.assertEqual(btn._last_click_cnt, 0)
+
+        # Normal click after re-baseline fires normally
+        fast.data["Main.btn"]["apiClickCnt"] = 1
+        btn._handle_coordinator_update()
+        self.assertEqual(btn.fired_events[-1], ("click", {"count": 1, "delta": 1}))
 
 
 if __name__ == "__main__":

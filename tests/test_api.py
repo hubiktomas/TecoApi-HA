@@ -16,11 +16,13 @@ from tests.ha_stubs import install_stubs  # noqa: E402
 install_stubs()
 
 from custom_components.tecoapi.api import (  # noqa: E402
+    _MAX_TRACKED_PATHS,
     TecoApiAuthError,
     TecoApiClient,
     TecoApiError,
     TecoApiManifestError,
     TecoApiPubTooBigError,
+    TecoApiTooManyVarsError,
     _build_digest_header,
     build_nested_put_payload,
     count_leaf_values,
@@ -36,14 +38,21 @@ class _FakeResponse:
     def __init__(
         self,
         status: int,
-        body: str = "",
+        body: str | bytes = "",
         headers: dict[str, str] | None = None,
     ) -> None:
         self.status = status
         self._body = body
         self.headers = headers or {}
 
+    async def read(self) -> bytes:
+        if isinstance(self._body, bytes):
+            return self._body
+        return self._body.encode("utf-8")
+
     async def text(self) -> str:
+        if isinstance(self._body, bytes):
+            return self._body.decode("utf-8")
         return self._body
 
     async def __aenter__(self) -> _FakeResponse:
@@ -58,19 +67,21 @@ class _FakeSession:
         self._handler = handler
         self.requests: list[tuple[str, str, bytes | None, dict]] = []
 
-    def get(self, url: str, headers: dict | None = None, **kwargs) -> _FakeResponse:
-        self.requests.append(("GET", url, None, headers or {}))
-        return self._handler("GET", url, None, headers or {})
+    def get(self, url: object, headers: dict | None = None, **kwargs) -> _FakeResponse:
+        url_str = str(url)
+        self.requests.append(("GET", url_str, None, headers or {}))
+        return self._handler("GET", url_str, None, headers or {})
 
     def put(
         self,
-        url: str,
+        url: object,
         data: bytes | None = None,
         headers: dict | None = None,
         **kwargs,
     ) -> _FakeResponse:
-        self.requests.append(("PUT", url, data, headers or {}))
-        return self._handler("PUT", url, data, headers or {})
+        url_str = str(url)
+        self.requests.append(("PUT", url_str, data, headers or {}))
+        return self._handler("PUT", url_str, data, headers or {})
 
 
 class TestTecoApiHelpers(unittest.TestCase):
@@ -160,23 +171,30 @@ class TestTecoApiHelpers(unittest.TestCase):
 
     def test_teco_json_nested_and_no_scientific_notation(self) -> None:
         nested = build_nested_put_payload(
-            {"Main.chcZone1LongControllerName.valve.apiSetPosition": 0.00001}
+            {"Main.chcZone1LongControllerName.valve.apiSetPosition": 1e-07}
         )
         self.assertEqual(
             nested,
-            {"Main": {"chcZone1LongControllerName": {"valve": {"apiSetPosition": 0.00001}}}},
+            {"Main": {"chcZone1LongControllerName": {"valve": {"apiSetPosition": 1e-07}}}},
         )
         raw = dumps_teco_json(nested).decode("ascii")
         self.assertNotIn("e-", raw.lower())
-        self.assertIn("0.00001", raw)
+        # TA-021: full precision preserved without rounding away small decimals
+        self.assertIn("0.0000001", raw)
         with self.assertRaises(ValueError):
             dumps_teco_json({"x": float("nan")})
         with self.assertRaises(ValueError):
             dumps_teco_json({"x": float("inf")})
-        # Non-ASCII stripped cleanly and lists/None serialized
+        # TA-013: non-ASCII, >255-char strings, and None rejected instead of silently dropped
+        with self.assertRaises(ValueError):
+            dumps_teco_json({"s": "Český"})
+        with self.assertRaises(ValueError):
+            dumps_teco_json({"s": "x" * 256})
+        with self.assertRaises(ValueError):
+            dumps_teco_json({"n": None})
         self.assertEqual(
-            dumps_teco_json({"s": "Český", "n": None, "a": [1, True]}).decode("ascii"),
-            '{"s":"esk","n":null,"a":[1,true]}',
+            dumps_teco_json({"s": "hello", "a": [1, True]}).decode("ascii"),
+            '{"s":"hello","a":[1,true]}',
         )
 
 
@@ -666,6 +684,112 @@ class TestTecoApiClient(unittest.IsolatedAsyncioTestCase):
             await err_client.async_get_manifest_pub(
                 "Main.hugeManifest", page_poll_delay=0.0, max_pages=10
             )
+
+    async def test_oversized_single_root_leaf_fetch_and_quarantine(self) -> None:
+        """TA-006: 150-var fb_HAJablotron on 128-var CP-1xxx uses leaf fetch; unsplit root quarantines."""
+        jablo_fields = {f"apiField{i}": (i % 2 == 0) for i in range(150)}
+        jablo_leaves = [f"Main.jablotron.{k}" for k in jablo_fields]
+        oversize_413_hits = 0
+
+        def handler(method: str, url: str, data: bytes | None, headers: dict) -> _FakeResponse:
+            nonlocal oversize_413_hits
+            req_paths = url.split("?", 1)[1].split("&")
+            total_vars = sum(150 if p in ("Main.jablotron", "Main.hugeRaw") else 1 for p in req_paths)
+            if total_vars > 128:
+                oversize_413_hits += 1
+                return _FakeResponse(
+                    413,
+                    json.dumps(
+                        {
+                            "error": {
+                                "code": "413.004",
+                                "message": "Too many variables (maximum is 128)",
+                            }
+                        }
+                    ),
+                )
+            tree: dict = {"Main": {}}
+            for p in req_paths:
+                if p == "Main.lightOk":
+                    tree["Main"]["lightOk"] = {"apiOut": True}
+                elif p.startswith("Main.jablotron."):
+                    field = p.split(".", 2)[2]
+                    tree["Main"].setdefault("jablotron", {})[field] = jablo_fields[field]
+            return _FakeResponse(200, json.dumps(tree))
+
+        client = TecoApiClient(_FakeSession(handler), "192.168.1.100", max_vars_per_batch=250)
+        client.seed_root_leaves({"Main.jablotron": jablo_leaves})
+
+        # First poll: hits 413.004 once for Main.jablotron, falls back to leaf batches, returns all 150 fields
+        res1 = await client.async_get_objects(["Main.lightOk", "Main.jablotron"])
+        self.assertEqual(res1["Main.lightOk"], {"apiOut": True})
+        self.assertEqual(res1["Main.jablotron"], jablo_fields)
+        hits_after_first = oversize_413_hits
+        self.assertGreaterEqual(hits_after_first, 1)
+
+        # Second poll: Main.jablotron is cached in _leaf_fetch_roots -> 0 new 413.004 round-trips!
+        res2 = await client.async_get_objects(["Main.lightOk", "Main.jablotron"])
+        self.assertEqual(res2["Main.jablotron"], jablo_fields)
+        self.assertEqual(oversize_413_hits, hits_after_first)
+
+        # Without root_leaves: runtime poll quarantines oversized root without failing sibling lightOk
+        res3 = await client.async_get_objects(["Main.lightOk", "Main.hugeRaw"])
+        self.assertEqual(res3["Main.lightOk"], {"apiOut": True})
+        self.assertIsNone(res3["Main.hugeRaw"])
+        self.assertIn("Main.hugeRaw", client._quarantined_objects)
+
+        # With propagate_single_oversize=True (Config Flow probe): raises TecoApiTooManyVarsError
+        client._quarantined_objects.clear()
+        with self.assertRaises(TecoApiTooManyVarsError):
+            await client.async_get_objects(["Main.hugeRaw"], propagate_single_oversize=True)
+
+    async def test_write_403_classification_validation_and_cache_bounds(self) -> None:
+        """TA-013, TA-016, TA-026: 403 non-auth vs 403.022, scalar write validation, bounded caches."""
+        mode = "readonly"
+
+        def handler(method: str, url: str, data: bytes | None, headers: dict) -> _FakeResponse:
+            if mode == "unsupported_auth":
+                return _FakeResponse(
+                    403,
+                    json.dumps(
+                        {
+                            "error": {
+                                "code": "403.022",
+                                "message": "Unsupported authentication method",
+                            }
+                        }
+                    ),
+                )
+            return _FakeResponse(
+                403,
+                json.dumps({"error": {"code": "403.001", "message": "Read-only variable"}}),
+            )
+
+        client = TecoApiClient(_FakeSession(handler), "192.168.1.100")
+
+        # TA-016: non-auth 403 on write -> plain TecoApiError (does NOT trigger reauth)
+        with self.assertRaises(TecoApiError) as cm_ro:
+            await client.async_put_object("Main.ro.apiVal", 1)
+        self.assertNotIsInstance(cm_ro.exception, TecoApiAuthError)
+
+        # TA-016: 403.022 -> TecoApiAuthError
+        mode = "unsupported_auth"
+        with self.assertRaises(TecoApiAuthError):
+            await client.async_put_object("Main.ro.apiVal", 1)
+
+        # TA-013: invalid scalar types rejected upfront with ValueError
+        for bad_val in (None, [1, 2], {"a": 1}, "Český", "a" * 256):
+            with self.assertRaises(ValueError):
+                await client.async_put_object("Main.x.apiVal", bad_val)
+            with self.assertRaises(ValueError):
+                await client.async_put_object("Main.arr[0]", bad_val)
+
+        # TA-026: _learned_var_counts and _quarantined_objects stay bounded
+        for i in range(_MAX_TRACKED_PATHS + 50):
+            client._record_var_count(f"Main.o{i}", 1)
+            client._quarantine_path(f"Main.q{i}")
+        self.assertLessEqual(len(client._learned_var_counts), _MAX_TRACKED_PATHS)
+        self.assertLessEqual(len(client._quarantined_objects), _MAX_TRACKED_PATHS)
 
 
 if __name__ == "__main__":

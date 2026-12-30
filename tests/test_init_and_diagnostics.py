@@ -22,6 +22,7 @@ from homeassistant.exceptions import (  # noqa: E402
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
     HomeAssistantError,
+    ServiceValidationError,
 )
 
 from custom_components.tecoapi import (  # noqa: E402
@@ -225,7 +226,7 @@ class TestInitServicesAndDiagnostics(unittest.IsolatedAsyncioTestCase):
             entry.runtime_data.fast_coordinator.data,
         )
 
-        # Verify async_setup_entry works across all 11 platforms
+        # Verify async_setup_entry and PARALLEL_UPDATES = 0 across all 11 platforms
         platform_counts: dict[str, int] = {}
         for mod in (
             alarm_control_panel,
@@ -240,13 +241,19 @@ class TestInitServicesAndDiagnostics(unittest.IsolatedAsyncioTestCase):
             switch,
             valve,
         ):
+            self.assertEqual(
+                getattr(mod, "PARALLEL_UPDATES", None),
+                0,
+                f"{mod.__name__} must declare PARALLEL_UPDATES = 0",
+            )
             added: list = []
             await mod.async_setup_entry(hass, entry, added.extend)
             platform_counts[mod.__name__.rsplit(".", 1)[-1]] = len(added)
             self.assertGreater(len(added), 0, f"No entities created by {mod.__name__}")
 
-        # Verify diagnostics redacts sensitive fields and includes counts
+        # Verify diagnostics redacts sensitive fields (including PLC URL) and includes counts
         diag = await async_get_config_entry_diagnostics(hass, entry)
+        self.assertEqual(diag["config_entry"]["data"][CONF_RESOURCE], "**REDACTED**")
         self.assertEqual(diag["config_entry"]["data"][CONF_USERNAME], "**REDACTED**")
         self.assertEqual(diag["config_entry"]["data"][CONF_PASSWORD], "**REDACTED**")
         self.assertEqual(diag["plc_info"]["plc"]["mac"], "**REDACTED**")
@@ -297,10 +304,31 @@ class TestInitServicesAndDiagnostics(unittest.IsolatedAsyncioTestCase):
 
         # M6: Invalid object paths rejected in domain services
         for bad_obj in ("", "   ", "Main.a?inject=1", "Main.a\r\n"):
-            with self.assertRaises(HomeAssistantError):
+            with self.assertRaises(ServiceValidationError):
                 await hass.services.async_call(
                     DOMAIN, SERVICE_GET_OBJECT, {ATTR_OBJECT: bad_obj}
                 )
+
+        # TA-013: Invalid values rejected in tecoapi.put_object with ServiceValidationError
+        for bad_val in (None, [1, 2], {"nested": 1}, float("nan"), "Český", "x" * 256):
+            with self.assertRaises(ServiceValidationError):
+                await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_PUT_OBJECT,
+                    {ATTR_OBJECT: "Main.lightLiving.apiOut", ATTR_VALUE: bad_val},
+                )
+
+        # TA-003: With multiple PLCs loaded, omitting entry_id raises ServiceValidationError
+        entry2 = ConfigEntry(
+            entry_id="entry_second",
+            unique_id="00:11:22:33:44:66",
+            title="Tecomat Garage",
+            data={CONF_RESOURCE: "http://192.168.1.101/TecoApi/"},
+        )
+        hass.config_entries.entries.append(entry2)
+        with self.assertRaises(ServiceValidationError):
+            await hass.services.async_call(DOMAIN, SERVICE_REFRESH, {})
+        hass.config_entries.entries.remove(entry2)
 
         # Reload & Unload: services MUST remain registered after unload (HA Quality Scale)
         await _async_reload_entry(hass, entry)
@@ -332,6 +360,50 @@ class TestInitServicesAndDiagnostics(unittest.IsolatedAsyncioTestCase):
             self.assertRaises(ConfigEntryNotReady),
         ):
             await async_setup_entry(hass, entry)
+
+        # Partial platform setup failure must cancel pending coordinator refresh tasks
+        entry_fail = ConfigEntry(
+            entry_id="err_forward",
+            unique_id="00:11:22:33:44:77",
+            data={
+                CONF_RESOURCE: "http://192.168.1.100/TecoApi/",
+                CONF_OBJECT_ROOTS: list(FULL_OBJECTS.keys()),
+            },
+        )
+
+        async def _boom_forward(_entry, _platforms):
+            _entry.runtime_data.fast_coordinator._schedule_object_refresh(
+                "Main.lightLiving", delay=10.0
+            )
+            _entry.runtime_data.slow_coordinator._schedule_object_refresh(
+                "Main.crcLiving", delay=10.0
+            )
+            raise RuntimeError("platform setup failed")
+
+        with (
+            patch(
+                "custom_components.tecoapi.TecoApiClient.async_get_info",
+                new=AsyncMock(return_value=SAMPLE_INFO),
+            ),
+            patch(
+                "custom_components.tecoapi.TecoApiClient.async_get_objects",
+                new=AsyncMock(return_value=FULL_OBJECTS),
+            ),
+            patch.object(
+                hass.config_entries,
+                "async_forward_entry_setups",
+                new=AsyncMock(side_effect=_boom_forward),
+            ),
+            self.assertRaisesRegex(RuntimeError, "platform setup failed"),
+        ):
+            await async_setup_entry(hass, entry_fail)
+
+        self.assertEqual(
+            entry_fail.runtime_data.fast_coordinator._pending_refresh_tasks, {}
+        )
+        self.assertEqual(
+            entry_fail.runtime_data.slow_coordinator._pending_refresh_tasks, {}
+        )
 
     async def test_manifest_setup_and_prog_stamp_auto_reload(self) -> None:
         import asyncio
@@ -477,7 +549,15 @@ class TestInitServicesAndDiagnostics(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(child_info.via_device_id, hub_id)
         self.assertIsNone(child_info.via_device)
 
-        # 2. Coordinator must NOT shadow DataUpdateCoordinator._schedule_refresh(self)
+        # 2. Coordinator must NOT shadow any DataUpdateCoordinator method except _async_update_data
+        from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+
+        from custom_components.tecoapi.coordinator import TecoApiCoordinator
+
+        overridden = {
+            name for name in vars(TecoApiCoordinator) if not name.startswith("__")
+        } & set(dir(DataUpdateCoordinator))
+        self.assertEqual(overridden, {"_async_update_data"})
         unsub = entry.runtime_data.fast_coordinator.async_add_listener(lambda: None)
         unsub()
 
@@ -487,9 +567,10 @@ class TestInitServicesAndDiagnostics(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(TecoApiClimate._attr_native_temperature_unit, "°C")
 
     def test_translations_en_and_cs_parity(self) -> None:
-        """Verify strings.json == en.json and exact key parity with cs.json, zero HTML brackets."""
+        """Verify strings.json == en.json, key parity with cs.json, zero HTML, and valid placeholders."""
         import json
         import pathlib
+        import re
 
         comp_dir = (
             pathlib.Path(__file__).resolve().parent.parent
@@ -507,17 +588,69 @@ class TestInitServicesAndDiagnostics(unittest.IsolatedAsyncioTestCase):
         cs_data = json.loads(cs_raw)
         self.assertEqual(strings_data, en_data)
 
-        def _leaf_keys(d: dict, prefix: str = "") -> set[str]:
-            out: set[str] = set()
+        # TA-008: Only real config-flow description_placeholders may use {braces}
+        allowed_placeholders = {"plc_name", "discovery_hint"}
+        placeholder_re = re.compile(r"\{([^{}]+)\}")
+
+        def _leaf_entries(d: dict, prefix: str = "") -> dict[str, str]:
+            out: dict[str, str] = {}
             for k, v in d.items():
                 p = f"{prefix}.{k}" if prefix else k
                 if isinstance(v, dict):
-                    out |= _leaf_keys(v, p)
+                    out.update(_leaf_entries(v, p))
                 else:
-                    out.add(p)
+                    out[p] = str(v)
             return out
 
-        self.assertEqual(_leaf_keys(strings_data), _leaf_keys(cs_data))
+        s_leaves = _leaf_entries(strings_data)
+        c_leaves = _leaf_entries(cs_data)
+        self.assertEqual(set(s_leaves), set(c_leaves))
+        for label, leaves in (("strings.json", s_leaves), ("cs.json", c_leaves)):
+            for key, text in leaves.items():
+                found = set(placeholder_re.findall(text))
+                unexpected = found - allowed_placeholders
+                self.assertEqual(
+                    unexpected,
+                    set(),
+                    f"Unexpected placeholder(s) {unexpected} in {label} key '{key}'",
+                )
+
+        # TA-003: Verify services.yaml uses config_entry selector for entry_id on all 4 services
+        services_raw = (comp_dir / "services.yaml").read_text(encoding="utf-8")
+        self.assertEqual(services_raw.count("config_entry:"), 4)
+        self.assertEqual(services_raw.count("integration: tecoapi"), 4)
+        self.assertNotIn("{PUBLIC_API}", services_raw)
+
+        # Verify every PLC hub diagnostic sensor key has an English & Czech entity translation
+        from custom_components.tecoapi.sensor import _PLC_DIAGNOSTICS
+
+        for spec in _PLC_DIAGNOSTICS:
+            self.assertIn(spec.key, strings_data["entity"]["sensor"])
+            self.assertIn(spec.key, cs_data["entity"]["sensor"])
+
+        # Verify every integration module carries the AGPL-3.0-only SPDX license header
+        for py_file in sorted(comp_dir.glob("*.py")):
+            head = py_file.read_text(encoding="utf-8")[:300]
+            self.assertIn(
+                "SPDX-License-Identifier: AGPL-3.0-only",
+                head,
+                f"Missing SPDX header in {py_file.name}",
+            )
+
+        # Verify Hassfest manifest key order, zero external requirements, and pyproject version sync
+        import tomllib
+
+        manifest = json.loads((comp_dir / "manifest.json").read_text(encoding="utf-8"))
+        manifest_keys = list(manifest.keys())
+        expected_order = ["domain", "name"] + sorted(
+            k for k in manifest_keys if k not in ("domain", "name")
+        )
+        self.assertEqual(manifest_keys, expected_order)
+        self.assertEqual(manifest["requirements"], [])
+        pyproject = tomllib.loads(
+            (comp_dir.parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+        )
+        self.assertEqual(pyproject["project"]["version"], manifest["version"])
 
 
 if __name__ == "__main__":

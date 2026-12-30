@@ -1,8 +1,13 @@
-"""Async HTTP client for Tecomat Foxtrot / TC700 TecoApi (TXV 005 37 compliant)."""
+"""Async HTTP client for Tecomat Foxtrot / TC700 TecoApi (TXV 005 37 compliant).
+
+Copyright (C) 2026 Tomas Hubik
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import hashlib
 import json
@@ -18,6 +23,11 @@ from typing import Any
 from urllib.parse import quote, urlsplit
 
 import aiohttp
+
+try:
+    from yarl import URL as _YarlURL
+except ImportError:
+    _YarlURL = None  # type: ignore[assignment, misc]
 
 from .const import (
     API_TYPE_MANIFEST,
@@ -39,6 +49,7 @@ from .const import (
     TECO_ERR_TOO_MANY_VARS,
     TECO_ERR_TOO_MANY_VARS_REQ,
     TECO_ERR_UNKNOWN_PARAM,
+    TECO_ERR_UNSUPPORTED_AUTH,
     TECO_ERR_VAR_NOT_FOUND,
 )
 
@@ -49,6 +60,46 @@ _INDEX_GROUP_RE = re.compile(r"\[(\d+(?:,\d+)*)\]")
 _DIGEST_PAIR_RE = re.compile(r'(\w+)=(?:"([^"]*)"|([^\s,]*))')
 _MAX_VARS_LIMIT_RE = re.compile(r"(?:maximum is|allowed:)\s*(\d+)", re.IGNORECASE)
 _MAX_MANIFEST_PAGES = 256  # ~983 KB ceiling (well above Tecomat's 128 KB TecoApi.pub limit)
+_MAX_TRACKED_PATHS = 4096
+
+
+def _encode_get_path(path: str) -> str:
+    """Percent-encode a TecoApi object path while preserving literal brackets and commas."""
+    return quote(path, safe="._[],")
+
+
+def _make_wire_url(url: str) -> Any:
+    """Wrap a pre-encoded URL in yarl.URL(encoded=True) so aiohttp never re-encodes brackets."""
+    if _YarlURL is not None:
+        return _YarlURL(url, encoded=True)
+    return url
+
+
+def _wire_request_target(wire_url: Any) -> str:
+    """Return the exact on-wire request-target (path + query) used for HTTP & Digest HA2."""
+    if _YarlURL is not None and isinstance(wire_url, _YarlURL):
+        return wire_url.raw_path_qs
+    parsed = urlsplit(str(wire_url))
+    return parsed.path + (f"?{parsed.query}" if parsed.query else "")
+
+
+def _decode_response_bytes(raw: bytes) -> str:
+    """Decode PLC HTTP response bytes tolerantly (UTF-8 -> CP-1250 -> replacement)."""
+    if not raw:
+        return ""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    try:
+        return raw.decode("cp1250")
+    except UnicodeDecodeError:
+        return raw.decode("utf-8", errors="replace")
+
+
+def _is_teco_error_dict(val: Any) -> bool:
+    """Return True only for structured TecoApi error objects (not a PLC var named 'error')."""
+    return isinstance(val, Mapping) and ("code" in val or "message" in val)
 
 
 class TecoApiError(Exception):
@@ -174,16 +225,9 @@ def count_leaf_values(obj: Any) -> int:
 
 
 def build_nested_put_payload(values: Mapping[str, Any]) -> dict[str, Any]:
-    """Convert dotted paths into nested JSON objects to respect TXV 005 37's 64-char key limit.
-
-    Paths containing array indices (e.g. 'Main.arr[0]') remain flat keys if needed,
-    while standard dotted struct paths become nested dicts as shown in TXV 005 37 section 5.1.
-    """
+    """Convert dotted struct paths into nested JSON objects to respect TXV 005 37's 64-char key limit."""
     root: dict[str, Any] = {}
     for path, val in values.items():
-        if "[" in path:
-            root[path] = val
-            continue
         parts = path.split(".")
         cursor = root
         for part in parts[:-1]:
@@ -196,8 +240,25 @@ def build_nested_put_payload(values: Mapping[str, Any]) -> dict[str, Any]:
     return root
 
 
+def _validate_teco_string(val: str) -> str:
+    """Validate a string value for TXV 005 37 (ASCII-only, max 255 characters)."""
+    try:
+        val.encode("ascii")
+    except UnicodeEncodeError as err:
+        raise ValueError(
+            "TecoApi string values must contain ASCII characters only (TXV 005 37)"
+        ) from err
+    if len(val) > 255:
+        raise ValueError(
+            f"TecoApi string value exceeds 255-character limit (got {len(val)})"
+        )
+    return val
+
+
 def _format_teco_scalar(val: Any) -> str:
     """Serialize a scalar JSON value without scientific notation (TXV 005 37 p. 17)."""
+    if val is None:
+        raise ValueError("Cannot write null/None value to TecoApi")
     if isinstance(val, bool):
         return "true" if val else "false"
     if isinstance(val, int):
@@ -205,25 +266,20 @@ def _format_teco_scalar(val: Any) -> str:
     if isinstance(val, float):
         if not math.isfinite(val):
             raise ValueError(f"Non-finite float value cannot be sent to TecoApi: {val}")
-        # Format fixed-point decimal without scientific notation (e.g. 0.00001, never 1e-05)
-        dec = Decimal(str(round(val, 6))).normalize()
-        txt = format(dec, "f")
+        # Fixed-point decimal preserving full precision without scientific notation (e.g. 1e-07 -> 0.0000001)
+        txt = format(Decimal(repr(val)), "f")
         if "." in txt:
             txt = txt.rstrip("0").rstrip(".")
         return txt if txt != "-0" else "0"
     if isinstance(val, str):
-        # TXV 005 37 p. 17: TecoApi JSON parser supports ASCII strings only
-        ascii_str = val.encode("ascii", errors="ignore").decode("ascii")[:255]
-        return json.dumps(ascii_str, ensure_ascii=True)
-    if val is None:
-        return "null"
-    return json.dumps(val, ensure_ascii=True)
+        return json.dumps(_validate_teco_string(val), ensure_ascii=True)
+    raise ValueError(f"Unsupported TecoApi value type: {type(val).__name__}")
 
 
 def _format_set_object_value(val: Any) -> str:
     """Format a scalar value for GET SetObject?path=val (TXV 005 37 p. 31: unquoted strings)."""
     if isinstance(val, str):
-        return val.encode("ascii", errors="ignore").decode("ascii")[:255]
+        return _validate_teco_string(val)
     return _format_teco_scalar(val)
 
 
@@ -272,7 +328,7 @@ def plan_batches(
 
     for path in object_paths:
         est_vars = max(1, (var_counts or {}).get(path, default_var_estimate))
-        path_len = len(quote(path, safe="._[]"))
+        path_len = len(_encode_get_path(path))
         added_len = path_len + (1 if current_batch else 0)
 
         would_exceed_vars = current_batch and (current_vars + est_vars > max_vars)
@@ -323,14 +379,13 @@ def _build_digest_header(
     username: str,
     password: str,
     method: str,
-    url: str,
+    url: Any,
     challenge: Mapping[str, str],
     nc: int,
     body: bytes = b"",
 ) -> str:
-    """Build an RFC 2617 Digest Authorization header (matching TXV 005 37 section 3.1)."""
-    parsed = urlsplit(url)
-    uri = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+    """Build an RFC 2617 Digest Authorization header matching the exact on-wire request-target."""
+    uri = _wire_request_target(url)
     realm = challenge.get("realm", "TecoApi")
     nonce = challenge.get("nonce", "")
     opaque = challenge.get("opaque")
@@ -417,8 +472,9 @@ class TecoApiClient:
         self._username = username or ""
         self._password = password or ""
         self._auth_type = auth_type if auth_type in (AUTH_TYPE_BASIC, AUTH_TYPE_DIGEST) else AUTH_TYPE_BASIC
-        self._basic_auth = (
-            aiohttp.BasicAuth(self._username, self._password)
+        self._basic_auth_header: str | None = (
+            "Basic "
+            + base64.b64encode(f"{self._username}:{self._password}".encode()).decode("ascii")
             if (self._username and self._auth_type == AUTH_TYPE_BASIC)
             else None
         )
@@ -438,7 +494,9 @@ class TecoApiClient:
         self._no_pending_writes.set()
 
         self._learned_var_counts: dict[str, int] = {}
-        # Permanently missing/unknown object quarantine: path -> next retry monotonic timestamp
+        self._root_leaves: dict[str, list[str]] = {}
+        self._leaf_fetch_roots: set[str] = set()
+        # Missing/oversized object quarantine: path -> next retry monotonic timestamp
         self._quarantined_objects: dict[str, float] = {}
         self._quarantine_ttl: float = 300.0
         self.metrics = ClientMetrics()
@@ -452,15 +510,37 @@ class TecoApiClient:
         """Pre-populate leaf variable counts (e.g. from TecoApi.pub)."""
         for path, count in var_counts.items():
             if count > 0:
-                self._learned_var_counts[path] = count
+                self._record_var_count(path, count)
 
-    def _build_request_auth(
+    def seed_root_leaves(self, root_leaves: Mapping[str, Sequence[str]]) -> None:
+        """Register known leaf paths per root so oversized structs can be fetched by leaves."""
+        for root, leaves in root_leaves.items():
+            clean = list(dict.fromkeys(leaves))
+            if clean:
+                self._root_leaves[root] = clean
+
+    def _record_var_count(self, path: str, count: int) -> None:
+        if path not in self._learned_var_counts and len(self._learned_var_counts) >= _MAX_TRACKED_PATHS:
+            oldest = next(iter(self._learned_var_counts))
+            self._learned_var_counts.pop(oldest, None)
+        self._learned_var_counts[path] = count
+
+    def _quarantine_path(self, path: str) -> bool:
+        """Quarantine a path and return True if this is the first time seeing it quarantined."""
+        first_seen = path not in self._quarantined_objects
+        if first_seen and len(self._quarantined_objects) >= _MAX_TRACKED_PATHS:
+            oldest = next(iter(self._quarantined_objects))
+            self._quarantined_objects.pop(oldest, None)
+        self._quarantined_objects[path] = time.monotonic() + self._quarantine_ttl
+        return first_seen
+
+    def _build_request_headers(
         self,
         method: str,
-        url: str,
+        wire_url: Any,
         base_headers: dict[str, str] | None = None,
         body: bytes = b"",
-    ) -> tuple[aiohttp.BasicAuth | None, dict[str, str]]:
+    ) -> dict[str, str]:
         headers = dict(base_headers or {})
         headers.setdefault("Accept", "application/json")
         if self._auth_type == AUTH_TYPE_DIGEST and self._username and self._digest_challenge:
@@ -469,13 +549,15 @@ class TecoApiClient:
                 self._username,
                 self._password,
                 method,
-                url,
+                wire_url,
                 self._digest_challenge,
                 self._digest_nc,
                 body=body,
             )
-            return None, headers
-        return self._basic_auth, headers
+            return headers
+        if self._basic_auth_header:
+            headers["Authorization"] = self._basic_auth_header
+        return headers
 
     async def _send_with_auth(
         self,
@@ -485,20 +567,25 @@ class TecoApiClient:
         data: bytes | None = None,
         headers: dict[str, str] | None = None,
     ) -> tuple[int, str]:
-        """Execute GET or PUT with automatic Digest Auth challenge/stale-nonce retry."""
+        """Execute GET or PUT with exact wire URL signing, Digest retry, and tolerant decoding."""
+        wire_url = _make_wire_url(url)
         for attempt in range(2):
-            auth, req_headers = self._build_request_auth(
-                method, url, headers, body=data or b""
+            req_headers = self._build_request_headers(
+                method, wire_url, headers, body=data or b""
             )
             req_coro = (
-                self._session.get(url, auth=auth, headers=req_headers)
+                self._session.get(wire_url, headers=req_headers)
                 if method == "GET"
-                else self._session.put(url, auth=auth, headers=req_headers, data=data)
+                else self._session.put(wire_url, headers=req_headers, data=data)
             )
             async with asyncio.timeout(self._timeout), req_coro as resp:
                 status = resp.status
                 www_auth = resp.headers.get("WWW-Authenticate", "") if hasattr(resp, "headers") else ""
-                text = await resp.text()
+                if hasattr(resp, "read"):
+                    raw = await resp.read()
+                    text = _decode_response_bytes(raw)
+                else:
+                    text = await resp.text()
 
                 # Handle Digest challenge (initial 401.023 or stale nonce 401.020)
                 if (
@@ -508,7 +595,7 @@ class TecoApiClient:
                     and www_auth.lower().startswith("digest ")
                     and (
                         self._auth_type == AUTH_TYPE_DIGEST
-                        or not self._basic_auth
+                        or not self._basic_auth_header
                     )
                 ):
                     challenge = _parse_digest_challenge(www_auth)
@@ -521,7 +608,7 @@ class TecoApiClient:
 
         return 401, ""
 
-    async def _request_get_json(self, url: str) -> Any:
+    async def _request_get_json(self, url: str, *, allow_empty: bool = False) -> Any:
         """Execute a GET request with proper connection release and error classification."""
         while self._pending_writes > 0:
             await self._no_pending_writes.wait()
@@ -557,28 +644,31 @@ class TecoApiClient:
                 )
 
             if not text or not text.strip():
-                return None
+                if allow_empty:
+                    return None
+                self.metrics.total_errors += 1
+                raise TecoApiError(f"Empty HTTP 200 response from PLC ({url})")
 
             try:
-                payload = json.loads(text)
+                payload = json.loads(text, parse_constant=lambda _: None)
             except json.JSONDecodeError as err:
                 self.metrics.total_errors += 1
                 raise TecoApiError(
                     f"Invalid JSON from PLC ({url}): {err}"
                 ) from err
 
-            if isinstance(payload, dict) and "error" in payload:
+            if isinstance(payload, dict) and _is_teco_error_dict(payload.get("error")):
                 self._raise_for_teco_error(payload["error"])
 
             return payload
 
     def _check_teco_error_payload(self, text: str, status: int) -> None:
-        """Inspect non-200 body for a structured TecoApi error object."""
+        """Inspect HTTP body for a structured TecoApi error object."""
         try:
-            payload = json.loads(text)
+            payload = json.loads(text, parse_constant=lambda _: None)
         except json.JSONDecodeError:
             return
-        if isinstance(payload, dict) and "error" in payload:
+        if isinstance(payload, dict) and _is_teco_error_dict(payload.get("error")):
             self._raise_for_teco_error(payload["error"])
 
     def _raise_for_teco_error(self, error_obj: Any) -> None:
@@ -587,6 +677,8 @@ class TecoApiClient:
             code = str(error_obj.get("code", ""))
             message = str(error_obj.get("message", error_obj))
             lower_msg = message.lower()
+            if code == TECO_ERR_UNSUPPORTED_AUTH or code.startswith("401."):
+                raise TecoApiAuthError(f"TecoApi {code}: {message}")
             if (
                 code == TECO_ERR_PUB_TOO_BIG
                 or "public file is too big" in lower_msg
@@ -621,13 +713,13 @@ class TecoApiClient:
         url = f"{self.resource}{ENDPOINT_GET_INFO}"
         payload = await self._request_get_json(url)
         if not isinstance(payload, dict):
-            raise TecoApiError("GetInfo returned empty or non-object response")
+            raise TecoApiError("GetInfo returned non-object response")
         return payload
 
     async def async_get_list(self) -> list[str]:
         """Fetch public object list from GetList (supports struct and array responses)."""
         url = f"{self.resource}{ENDPOINT_GET_LIST}"
-        payload = await self._request_get_json(url)
+        payload = await self._request_get_json(url, allow_empty=True)
         if payload is None:
             return []
         if isinstance(payload, list):
@@ -657,14 +749,14 @@ class TecoApiClient:
 
     async def async_get_object(self, object_path: str) -> Any:
         """Fetch a single object path and return its value."""
-        encoded = quote(object_path, safe="._[]")
+        encoded = _encode_get_path(object_path)
         url = f"{self.resource}{ENDPOINT_GET_OBJECT}?{encoded}"
         payload = await self._request_get_json(url)
         if not isinstance(payload, Mapping):
-            return None
+            raise TecoApiError(f"GetObject returned non-object response for '{object_path}'")
         value = extract_path(payload, object_path)
         if value is not None:
-            self._learned_var_counts[object_path] = count_leaf_values(value)
+            self._record_var_count(object_path, count_leaf_values(value))
         return value
 
     async def async_get_manifest_pub(
@@ -769,6 +861,8 @@ class TecoApiClient:
         self,
         object_paths: Sequence[str],
         var_counts: Mapping[str, int] | None = None,
+        *,
+        propagate_single_oversize: bool = False,
     ) -> dict[str, Any]:
         """Fetch multiple object paths in TXV 005 37-compliant '&'-delimited batches."""
         if not object_paths:
@@ -781,11 +875,15 @@ class TecoApiClient:
 
         now = time.monotonic()
         active_paths: list[str] = []
+        leaf_fetch_paths: list[str] = []
         retry_quarantined: list[str] = []
         for path in unique_paths:
             retry_at = self._quarantined_objects.get(path)
             if retry_at is None:
-                active_paths.append(path)
+                if path in self._leaf_fetch_roots:
+                    leaf_fetch_paths.append(path)
+                else:
+                    active_paths.append(path)
             elif now >= retry_at:
                 retry_quarantined.append(path)
 
@@ -801,18 +899,36 @@ class TecoApiClient:
         executed_batches = 0
 
         for batch in batches:
-            tree, count = await self._fetch_batch_with_split(batch)
+            tree, count = await self._fetch_batch_with_split(
+                batch, propagate_single_oversize=propagate_single_oversize
+            )
             deep_merge(merged_tree, tree)
             executed_batches += count
 
+        for lf_path in leaf_fetch_paths:
+            leaf_result = await self._fetch_oversized_root_by_leaves(lf_path)
+            if leaf_result is not None:
+                tree, count = leaf_result
+                deep_merge(merged_tree, tree)
+                executed_batches += count
+            else:
+                self._leaf_fetch_roots.discard(lf_path)
+                tree, count = await self._fetch_batch_with_split(
+                    [lf_path], propagate_single_oversize=propagate_single_oversize
+                )
+                deep_merge(merged_tree, tree)
+                executed_batches += count
+
         # Probe any quarantined paths whose backoff expired individually so they cannot break valid batches
         for q_path in retry_quarantined:
-            tree, count = await self._fetch_batch_with_split([q_path])
+            tree, count = await self._fetch_batch_with_split(
+                [q_path], propagate_single_oversize=propagate_single_oversize
+            )
             deep_merge(merged_tree, tree)
             executed_batches += count
             if extract_path(tree, q_path) is not None:
                 self._quarantined_objects.pop(q_path, None)
-                _LOGGER.info("Previously missing TecoApi object '%s' recovered", q_path)
+                _LOGGER.info("Previously unavailable TecoApi object '%s' recovered", q_path)
 
         self.metrics.last_batch_count = executed_batches
         self.metrics.last_poll_ms = round((time.monotonic() - started) * 1000, 1)
@@ -822,22 +938,46 @@ class TecoApiClient:
             value = extract_path(merged_tree, path)
             results[path] = value
             if value is not None:
-                self._learned_var_counts[path] = count_leaf_values(value)
+                self._record_var_count(path, count_leaf_values(value))
 
         return results
 
+    async def _fetch_oversized_root_by_leaves(
+        self, root_path: str
+    ) -> tuple[dict[str, Any], int] | None:
+        """Fetch an oversized struct root via its known leaf paths and deep-merge under the root."""
+        leaves = self._root_leaves.get(root_path)
+        if not leaves or len(leaves) <= 1:
+            return None
+        leaf_batches = plan_batches(
+            leaves,
+            {leaf: 1 for leaf in leaves},
+            max_vars=self._max_vars_per_batch,
+            max_query_length=self._max_query_length,
+        )
+        merged: dict[str, Any] = {}
+        total_cnt = 0
+        for leaf_batch in leaf_batches:
+            sub_tree, cnt = await self._fetch_batch_with_split(leaf_batch)
+            deep_merge(merged, sub_tree)
+            total_cnt += cnt
+        return merged, total_cnt
+
     async def _fetch_batch_with_split(
-        self, batch: list[str]
+        self,
+        batch: list[str],
+        *,
+        propagate_single_oversize: bool = False,
     ) -> tuple[dict[str, Any], int]:
         """Fetch a single batch, recursively splitting on PLC limits or missing paths."""
-        query = "&".join(quote(path, safe="._[]") for path in batch)
+        query = "&".join(_encode_get_path(path) for path in batch)
         url = f"{self.resource}{ENDPOINT_GET_OBJECT}?{query}"
 
         try:
             payload = await self._request_get_json(url)
-            if isinstance(payload, dict):
-                return payload, 1
-            return {}, 1
+            if not isinstance(payload, dict):
+                raise TecoApiError(f"GetObject returned non-object JSON for batch {batch[:2]}")
+            return payload, 1
         except TecoApiTooManyVarsError as err:
             if err.max_vars is not None and err.max_vars > 0:
                 learned_cap = max(1, err.max_vars - max(1, err.max_vars // 10))
@@ -850,13 +990,24 @@ class TecoApiClient:
                     )
                     self._max_vars_per_batch = learned_cap
             if len(batch) <= 1:
-                _LOGGER.error(
-                    "Single PLC object '%s' exceeded the PLC variable limit (%s). "
-                    "Split it into sub-objects or lower 'max_vars_per_batch' in Options",
-                    batch[0],
-                    err,
-                )
-                raise
+                oversized = batch[0]
+                leaf_result = await self._fetch_oversized_root_by_leaves(oversized)
+                if leaf_result is not None:
+                    if len(self._leaf_fetch_roots) < _MAX_TRACKED_PATHS:
+                        self._leaf_fetch_roots.add(oversized)
+                    return leaf_result
+                if propagate_single_oversize:
+                    raise
+                if self._quarantine_path(oversized):
+                    _LOGGER.error(
+                        "Single PLC object '%s' exceeded the PLC variable limit (%s); "
+                        "quarantining for %ds so remaining objects stay available. "
+                        "Upload TecoApi.pub, add fb_HAManifest, or split it into sub-objects",
+                        oversized,
+                        err,
+                        int(self._quarantine_ttl),
+                    )
+                return {}, 1
             self.metrics.total_batch_splits += 1
             mid = len(batch) // 2
             _LOGGER.debug(
@@ -865,16 +1016,18 @@ class TecoApiClient:
                 mid,
                 len(batch) - mid,
             )
-            left_tree, left_cnt = await self._fetch_batch_with_split(batch[:mid])
-            right_tree, right_cnt = await self._fetch_batch_with_split(batch[mid:])
+            left_tree, left_cnt = await self._fetch_batch_with_split(
+                batch[:mid], propagate_single_oversize=propagate_single_oversize
+            )
+            right_tree, right_cnt = await self._fetch_batch_with_split(
+                batch[mid:], propagate_single_oversize=propagate_single_oversize
+            )
             deep_merge(left_tree, right_tree)
             return left_tree, left_cnt + right_cnt
         except TecoApiObjectNotFoundError as err:
             if len(batch) <= 1:
                 bad_path = batch[0]
-                first_seen = bad_path not in self._quarantined_objects
-                self._quarantined_objects[bad_path] = time.monotonic() + self._quarantine_ttl
-                if first_seen:
+                if self._quarantine_path(bad_path):
                     _LOGGER.warning(
                         "TecoApi object '%s' was rejected by PLC (%s); quarantining for %ds",
                         bad_path,
@@ -888,8 +1041,12 @@ class TecoApiClient:
                 "TecoApi batch of %d objects had a missing/unknown path; isolating via split",
                 len(batch),
             )
-            left_tree, left_cnt = await self._fetch_batch_with_split(batch[:mid])
-            right_tree, right_cnt = await self._fetch_batch_with_split(batch[mid:])
+            left_tree, left_cnt = await self._fetch_batch_with_split(
+                batch[:mid], propagate_single_oversize=propagate_single_oversize
+            )
+            right_tree, right_cnt = await self._fetch_batch_with_split(
+                batch[mid:], propagate_single_oversize=propagate_single_oversize
+            )
             deep_merge(left_tree, right_tree)
             return left_tree, left_cnt + right_cnt
 
@@ -905,21 +1062,40 @@ class TecoApiClient:
         struct_values = {k: v for k, v in values.items() if "[" not in k}
         array_values = {k: v for k, v in values.items() if "[" in k}
 
+        # Validate & serialize upfront before acquiring PLC lock or sending partial writes
+        for path, val in values.items():
+            if val is None or not isinstance(val, (bool, int, float, str)):
+                raise ValueError(
+                    f"Unsupported scalar value type '{type(val).__name__}' for '{path}'"
+                )
+
+        put_body: bytes | None = None
+        if struct_values:
+            nested_payload = build_nested_put_payload(struct_values)
+            put_body = dumps_teco_json(nested_payload)
+
+        set_requests: list[tuple[str, str]] = []
+        for arr_path, arr_val in array_values.items():
+            norm_path = _normalize_set_object_path(arr_path)
+            encoded_path = _encode_get_path(norm_path)
+            encoded_val = quote(_format_set_object_value(arr_val), safe=".-")
+            set_requests.append(
+                (arr_path, f"{self.resource}{ENDPOINT_SET_OBJECT}?{encoded_path}={encoded_val}")
+            )
+
         self._pending_writes += 1
         self._no_pending_writes.clear()
         started = time.monotonic()
         try:
             async with self._request_lock:
-                if struct_values:
+                if put_body is not None:
                     url = f"{self.resource}{ENDPOINT_PUT_OBJECT}"
-                    nested_payload = build_nested_put_payload(struct_values)
-                    body = dumps_teco_json(nested_payload)
                     headers = {"Content-Type": "application/json"}
 
                     self.metrics.total_put_requests += 1
                     try:
                         status, text = await self._send_with_auth(
-                            "PUT", url, data=body, headers=headers
+                            "PUT", url, data=put_body, headers=headers
                         )
                     except (TimeoutError, aiohttp.ClientError) as err:
                         self.metrics.total_errors += 1
@@ -927,10 +1103,17 @@ class TecoApiClient:
                             f"PutObject failed for {list(struct_values.keys())}: {err}"
                         ) from err
 
-                    if status in (401, 403):
+                    if status == 401:
                         self.metrics.total_errors += 1
                         raise TecoApiAuthError(
                             f"Authentication failed (HTTP {status}) on PutObject"
+                        )
+
+                    if status == 403:
+                        self.metrics.total_errors += 1
+                        self._check_teco_error_payload(text, status)
+                        raise TecoApiError(
+                            f"Write forbidden (HTTP 403) on PutObject: {text[:200]}"
                         )
 
                     if status == 200 and text and text.strip():
@@ -945,25 +1128,27 @@ class TecoApiClient:
 
                 # TXV 005 37 p. 31: single array-element writes use GET SetObject?arr[idx]=val
                 # with comma-separated multi-dim indices and unquoted string values.
-                for arr_path, arr_val in array_values.items():
-                    norm_path = _normalize_set_object_path(arr_path)
-                    encoded_path = quote(norm_path, safe="._[],")
-                    encoded_val = quote(_format_set_object_value(arr_val), safe=".-+")
-                    url = f"{self.resource}{ENDPOINT_SET_OBJECT}?{encoded_path}={encoded_val}"
-
+                for arr_path, set_url in set_requests:
                     self.metrics.total_put_requests += 1
                     try:
-                        status, text = await self._send_with_auth("GET", url)
+                        status, text = await self._send_with_auth("GET", set_url)
                     except (TimeoutError, aiohttp.ClientError) as err:
                         self.metrics.total_errors += 1
                         raise TecoApiConnectionError(
                             f"SetObject failed for {arr_path}: {err}"
                         ) from err
 
-                    if status in (401, 403):
+                    if status == 401:
                         self.metrics.total_errors += 1
                         raise TecoApiAuthError(
                             f"Authentication failed (HTTP {status}) on SetObject"
+                        )
+
+                    if status == 403:
+                        self.metrics.total_errors += 1
+                        self._check_teco_error_payload(text, status)
+                        raise TecoApiError(
+                            f"Write forbidden (HTTP 403) on SetObject: {text[:200]}"
                         )
 
                     if status == 200 and text and text.strip():

@@ -16,10 +16,12 @@ install_stubs()
 
 from custom_components.tecoapi.api import plan_batches  # noqa: E402
 from custom_components.tecoapi.discovery import (  # noqa: E402
+    CoverDescriptor,
     discover_entities,
     group_leaf_paths,
     parse_manual_object_list,
     parse_tecoapi_pub,
+    parse_tecoapi_pub_with_leaves,
 )
 
 
@@ -122,18 +124,39 @@ class TestPubParsingAndDiscovery(unittest.TestCase):
 
     def test_multi_scope_grouping_nested_crc_poll_dedup_and_multidim_pub(self) -> None:
         """Verify H4 (globals + Main), H5 (poll-tier dedup), M10 (button triggers), M11 (2D arrays)."""
-        # Multidimensional array in TecoApi.pub + global scalar alongside Main.*
+        # TA-011: 1D & 2D leaf arrays group under parent array root; FB arrays keep per-element roots
         pub_text = (
             "plcGlobalMode R B 10 BOOL\n"
             "Main.light1.apiOut R B 20 .0 BOOL\n"
+            "Main.arr[0] R F 24 REAL\n"
+            "Main.arr[1] R F 28 REAL\n"
             "Main.arr2[0,0] R F 30 REAL\n"
             "Main.arr2[0,1] R F 34 REAL\n"
+            "Main.lights[0].apiOut R B 40 .0 BOOL\n"
+            "Main.lights[1].apiOut R B 41 .0 BOOL\n"
         )
-        roots, counts = parse_tecoapi_pub(pub_text)
+        roots, counts, leaves = parse_tecoapi_pub_with_leaves(pub_text)
         self.assertIn("plcGlobalMode", roots)
         self.assertIn("Main.light1", roots)
-        self.assertIn("Main.arr2[0,0]", roots)
+        self.assertIn("Main.arr", roots)
+        self.assertEqual(counts["Main.arr"], 2)
+        self.assertIn("Main.arr2", roots)
+        self.assertEqual(counts["Main.arr2"], 2)
+        self.assertEqual(leaves["Main.arr2"], ["Main.arr2[0,0]", "Main.arr2[0,1]"])
+        self.assertIn("Main.lights[0]", roots)
+        self.assertIn("Main.lights[1]", roots)
         self.assertEqual(group_leaf_paths([]), ([], {}))
+
+        # TA-006: Flat 150-var fb_HAJablotron stays ONE intact root even when max_vars_per_root=100
+        jablo_pub = "\n".join(
+            f"Main.jablotron.apiField{i} R B {100 + i} .0 BOOL" for i in range(150)
+        )
+        j_roots, j_counts, j_leaves = parse_tecoapi_pub_with_leaves(
+            jablo_pub, max_vars_per_root=100
+        )
+        self.assertEqual(j_roots, ["Main.jablotron"])
+        self.assertEqual(j_counts["Main.jablotron"], 150)
+        self.assertEqual(len(j_leaves["Main.jablotron"]), 150)
 
         # Nested CRC0003R inside parent scope + mixed fast/slow compound object
         objects = {
@@ -189,10 +212,10 @@ class TestPubParsingAndDiscovery(unittest.TestCase):
 
     def test_manual_list_and_pub_autodetect(self) -> None:
         roots, counts = parse_manual_object_list(
-            "# comment\nMain.lightHall\nMain.pirHall, Main.pirRoom\n"
+            "# comment\nMain.lightHall\nMain.pirHall, Main.arr2[0,1], Main.pirRoom\n"
         )
         self.assertEqual(
-            roots, ["Main.lightHall", "Main.pirHall", "Main.pirRoom"]
+            roots, ["Main.lightHall", "Main.pirHall", "Main.arr2[0,1]", "Main.pirRoom"]
         )
         self.assertEqual(counts, {})
 
@@ -233,9 +256,6 @@ class TestPubParsingAndDiscovery(unittest.TestCase):
                 "apiRotDw": False,
                 "apiOutUp": False,
                 "apiOutDw": False,
-                "apiSig": False,
-                "apiSigUp": True,
-                "apiSigDw": False,
                 "apiPosit": 0,
             },
             "Main.valveWaterMain": {
@@ -257,7 +277,7 @@ class TestPubParsingAndDiscovery(unittest.TestCase):
                     "apiName": "Valve zone 1",
                     "apiType": "valve",
                     "apiClass": "heating",
-                    "apiSetPosition": -1.0,
+                    "apiSetPosition": 65.0,
                     "apiCurrentPosition": 65.0,
                     "apiOut": 70.0,
                     "apiRun": True,
@@ -665,7 +685,8 @@ class TestPubParsingAndDiscovery(unittest.TestCase):
         self.assertEqual(jab_bs[1].name, "Garage door")
         self.assertEqual(jab_bs[1].device_class, "garage_door")
 
-        # C3 & M3: Jablotron apiComOk/apiCommErr diagnostics & 65535 lx threshold max
+        # C3, TA-012 & M3: Jablotron availability_path gating + 65535 lx threshold max
+        self.assertFalse(hasattr(CoverDescriptor, "has_set_tilt_position"))
         extra = discover_entities(
             {
                 "Main.jabDiag": {
@@ -673,6 +694,10 @@ class TestPubParsingAndDiscovery(unittest.TestCase):
                     "apiComOk": True,
                     "apiCommErr": False,
                     "apiSection1Armed": False,
+                    "apiSection1FireAlarm": False,
+                    "apiPG1Status": False,
+                    "apiPerf1Enabled": True,
+                    "apiPerf1Open": False,
                 },
                 "Main.luxSensor": {
                     "apiType": "sensor",
@@ -686,8 +711,17 @@ class TestPubParsingAndDiscovery(unittest.TestCase):
         )
         com_bs = next(b for b in extra.binary_sensors if b.key == "Main.jabDiag.apiComOk")
         self.assertEqual(com_bs.device_class, "connectivity")
+        self.assertIsNone(com_bs.availability_path)
         err_bs = next(b for b in extra.binary_sensors if b.key == "Main.jabDiag.apiCommErr")
         self.assertEqual(err_bs.device_class, "problem")
+        self.assertIsNone(err_bs.availability_path)
+        # Operational Jablotron entities MUST gate availability on apiComOk
+        self.assertEqual(extra.alarms[0].availability_path, "Main.jabDiag.apiComOk")
+        self.assertEqual(extra.switches[0].availability_path, "Main.jabDiag.apiComOk")
+        fire_bs = next(b for b in extra.binary_sensors if b.key == "Main.jabDiag.fire_alarm")
+        perf_bs = next(b for b in extra.binary_sensors if b.key == "Main.jabDiag.perf_1")
+        self.assertEqual(fire_bs.availability_path, "Main.jabDiag.apiComOk")
+        self.assertEqual(perf_bs.availability_path, "Main.jabDiag.apiComOk")
         lux_num = next(n for n in extra.numbers if n.key == "Main.luxSensor.apiMinLevel")
         self.assertEqual(lux_num.max_value, 65535.0)
 

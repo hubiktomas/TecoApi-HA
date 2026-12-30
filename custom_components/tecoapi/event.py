@@ -1,4 +1,8 @@
-"""Event platform for TecoApi (fb_HAButton click & press counter detection)."""
+"""Event platform for TecoApi (fb_HAButton click & press counter detection).
+
+Copyright (C) 2026 Tomas Hubik
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 
 from __future__ import annotations
 
@@ -11,6 +15,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .coordinator import TecoApiConfigEntry
 from .discovery import EventDescriptor
 from .entity import TecoApiEntity
+
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
@@ -61,6 +67,7 @@ class TecoApiButtonEvent(TecoApiEntity, EventEntity):
         self._btn = descriptor
         self._last_click_cnt: int | None = None
         self._last_press_cnt: int | None = None
+        self._seen_restart_epoch: int = getattr(coordinator, "restart_epoch", 0)
 
         # Seed initial baseline from startup discovery data to avoid false triggers on boot
         initial = self._get_object_dict(descriptor.object_path)
@@ -84,6 +91,16 @@ class TecoApiButtonEvent(TecoApiEntity, EventEntity):
         if data is not None:
             click_cnt = self._parse_cnt(data.get(self._btn.click_cnt_key))
             press_cnt = self._parse_cnt(data.get(self._btn.press_cnt_key))
+
+            current_epoch = getattr(self.coordinator, "restart_epoch", 0)
+            if current_epoch != self._seen_restart_epoch:
+                # PLC rebooted or recovered from an outage: silently re-baseline counters
+                # so wrap-around from 240..255 back to 0 never emits a spurious event.
+                self._seen_restart_epoch = current_epoch
+                self._last_click_cnt = click_cnt
+                self._last_press_cnt = press_cnt
+                self.async_write_ha_state()
+                return
 
             if click_cnt is not None:
                 if self._last_click_cnt is not None and click_cnt != self._last_click_cnt:

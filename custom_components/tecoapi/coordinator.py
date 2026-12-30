@@ -1,4 +1,8 @@
-"""Dual-tier DataUpdateCoordinator and runtime state for TecoApi."""
+"""Dual-tier DataUpdateCoordinator and runtime state for TecoApi.
+
+Copyright (C) 2026 Tomas Hubik
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 
 from __future__ import annotations
 
@@ -67,6 +71,22 @@ def _extract_prog_stamp(plc_info: Mapping[str, Any] | None) -> str:
     return str(prog.get("stamp") or "").strip()
 
 
+def _extract_plc_uptime(plc_info: Mapping[str, Any] | None) -> int | None:
+    """Extract PLC uptime_s integer from a GetInfo payload."""
+    if not isinstance(plc_info, Mapping):
+        return None
+    plc = plc_info.get("plc")
+    if not isinstance(plc, Mapping):
+        return None
+    raw = plc.get("uptime_s")
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
 class TecoApiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Coordinator managing batched polling for one TecoApi tier (fast or slow)."""
 
@@ -83,6 +103,7 @@ class TecoApiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         initial_data: dict[str, Any] | None = None,
         initial_info: dict[str, Any] | None = None,
         auto_reload_on_prog_change: bool = False,
+        on_plc_restart: Any = None,
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(
@@ -99,20 +120,53 @@ class TecoApiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.plc_info: dict[str, Any] = dict(initial_info or {})
         self._auto_reload_on_prog_change = auto_reload_on_prog_change
         self._initial_prog_stamp = _extract_prog_stamp(initial_info)
+        self._last_plc_uptime = _extract_plc_uptime(initial_info)
+        self._on_plc_restart = on_plc_restart
         self._reload_triggered = False
         self._pending_refresh_tasks: dict[str, asyncio.Task[None]] = {}
+        self._write_epoch: int = 0
+        self._written_poll_paths: dict[str, int] = {}
+        self.restart_epoch: int = 0
+        self._needs_recovery_resync: bool = False
 
         if initial_data is not None:
             self.data = initial_data
 
+    def mark_plc_restart(self) -> None:
+        """Signal entities (e.g. button counters) to resync baselines without firing events."""
+        self.restart_epoch += 1
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch all objects in this tier in optimized '&'-batched requests."""
+        start_epoch = self._write_epoch
         try:
             data: dict[str, Any] = {}
             if self.poll_paths:
                 data = await self.client.async_get_objects(self.poll_paths)
+            # TA-015: If a write preempted an in-flight poll, refresh affected paths so stale data cannot win
+            if self._write_epoch != start_epoch:
+                stale_paths = [
+                    p
+                    for p, ep in list(self._written_poll_paths.items())
+                    if ep > start_epoch and p in data
+                ]
+                for stale_path in stale_paths:
+                    fresh = await self.client.async_get_object(stale_path)
+                    if fresh is not None:
+                        data[stale_path] = fresh
             if self.include_info:
                 self.plc_info = await self.client.async_get_info()
+                new_uptime = _extract_plc_uptime(self.plc_info)
+                if (
+                    new_uptime is not None
+                    and self._last_plc_uptime is not None
+                    and new_uptime < self._last_plc_uptime
+                ):
+                    self.mark_plc_restart()
+                    if callable(self._on_plc_restart):
+                        self._on_plc_restart()
+                if new_uptime is not None:
+                    self._last_plc_uptime = new_uptime
                 if self._auto_reload_on_prog_change and not self._reload_triggered:
                     new_stamp = _extract_prog_stamp(self.plc_info)
                     if (
@@ -133,10 +187,15 @@ class TecoApiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         )
                     elif new_stamp and not self._initial_prog_stamp:
                         self._initial_prog_stamp = new_stamp
+            if self._needs_recovery_resync:
+                self._needs_recovery_resync = False
+                self.mark_plc_restart()
             return data
         except TecoApiAuthError as err:
+            self._needs_recovery_resync = True
             raise ConfigEntryAuthFailed(str(err)) from err
         except TecoApiError as err:
+            self._needs_recovery_resync = True
             raise UpdateFailed(str(err)) from err
 
     def get_value(self, poll_path: str, full_path: str | None = None) -> Any:
@@ -175,6 +234,9 @@ class TecoApiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except TecoApiError as err:
             raise HomeAssistantError(f"Failed to send command to Teco PLC: {err}") from err
 
+        self._write_epoch += 1
+        self._written_poll_paths[poll_path] = self._write_epoch
+
         if optimistic and self.data is not None:
             updated = dict(self.data)
             if poll_path in updated and isinstance(updated[poll_path], dict):
@@ -200,17 +262,18 @@ class TecoApiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     updated = dict(self.data)
                     updated[poll_path] = fresh
                     self.async_set_updated_data(updated)
-            except asyncio.CancelledError:
-                return
             except TecoApiError as err:
                 _LOGGER.debug("Post-write refresh failed for %s: %s", poll_path, err)
             finally:
                 if self._pending_refresh_tasks.get(poll_path) is asyncio.current_task():
                     self._pending_refresh_tasks.pop(poll_path, None)
 
-        self._pending_refresh_tasks[poll_path] = self.hass.async_create_task(
-            _do_refresh()
-        )
+        bg_factory = getattr(self.config_entry, "async_create_background_task", None)
+        if callable(bg_factory):
+            task = bg_factory(self.hass, _do_refresh(), name=f"tecoapi_refresh_{poll_path}")
+        else:
+            task = self.hass.async_create_task(_do_refresh())
+        self._pending_refresh_tasks[poll_path] = task
 
     def async_cancel_pending_refreshes(self) -> None:
         """Cancel any scheduled post-write refresh tasks on unload."""
