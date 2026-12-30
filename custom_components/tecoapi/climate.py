@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     ClimateEntity,
     ClimateEntityFeature,
     HVACAction,
@@ -18,6 +17,15 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .coordinator import TecoApiConfigEntry
 from .discovery import ClimateDescriptor
 from .entity import TecoApiEntity
+
+try:
+    from homeassistant.components.climate import ClimateServiceArgument
+
+    _ATTR_HVAC_MODE: str = ClimateServiceArgument.HVAC_MODE
+except ImportError:
+    from homeassistant.components.climate import ATTR_HVAC_MODE as _ATTR_HVAC_MODE
+
+_USE_NATIVE_CLIMATE_TEMP = hasattr(ClimateEntity, "native_temperature_unit")
 
 
 async def async_setup_entry(
@@ -45,7 +53,30 @@ async def async_setup_entry(
 class TecoApiClimate(TecoApiEntity, ClimateEntity):
     """Representation of a C-RC-0003R room controller as a Home Assistant ClimateEntity."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    if _USE_NATIVE_CLIMATE_TEMP:
+        _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+
+        @property
+        def native_current_temperature(self) -> float | None:
+            """Return measured room temperature."""
+            return self._read_current_temperature()
+
+        @property
+        def native_target_temperature(self) -> float | None:
+            """Return target setpoint temperature."""
+            return self._read_target_temperature()
+    else:
+        _attr_temperature_unit = UnitOfTemperature.CELSIUS
+
+        @property
+        def current_temperature(self) -> float | None:
+            """Return measured room temperature."""
+            return self._read_current_temperature()
+
+        @property
+        def target_temperature(self) -> float | None:
+            """Return target setpoint temperature."""
+            return self._read_target_temperature()
 
     def __init__(
         self,
@@ -82,9 +113,7 @@ class TecoApiClimate(TecoApiEntity, ClimateEntity):
         except (TypeError, ValueError):
             return None
 
-    @property
-    def current_temperature(self) -> float | None:
-        """Return measured room temperature."""
+    def _read_current_temperature(self) -> float | None:
         return self._float_or_none(
             self.coordinator.get_value(self._climate.poll_path, self._climate.temp_path)
         )
@@ -100,9 +129,7 @@ class TecoApiClimate(TecoApiEntity, ClimateEntity):
             )
         )
 
-    @property
-    def target_temperature(self) -> float | None:
-        """Return target setpoint temperature."""
+    def _read_target_temperature(self) -> float | None:
         return self._float_or_none(
             self.coordinator.get_value(
                 self._climate.poll_path, self._climate.target_read_path
@@ -176,7 +203,7 @@ class TecoApiClimate(TecoApiEntity, ClimateEntity):
             writes[self._climate.target_write_path] = clamped
             optimistic[self._climate.target_read_path] = clamped
 
-        req_mode = kwargs.get(ATTR_HVAC_MODE)
+        req_mode = kwargs.get(_ATTR_HVAC_MODE)
         if req_mode is not None and self._climate.hvac_mode_path:
             encoded = self._encode_hvac_mode(HVACMode(req_mode))
             writes[self._climate.hvac_mode_path] = encoded

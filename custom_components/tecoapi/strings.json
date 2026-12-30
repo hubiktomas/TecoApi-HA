@@ -57,6 +57,7 @@
       "invalid_pub_file": "Could not read the uploaded TecoApi.pub file.",
       "manifest_read_error": "The fb_HAManifest block was found on the PLC, but could not open TecoApi.pub. Check Mosaic Export/Send files settings and Main.haManifest.lastErr, or upload TecoApi.pub manually.",
       "no_objects": "No valid PLC objects found. Upload SendRoot/TecoApi.pub, enter a valid fb_HAManifest path, or list at least one root object path.",
+      "object_too_large": "A specified PLC object (such as bare 'Main') exceeds the PLC GetObject variable limit (TecoApi 413.004). Upload SendRoot/TecoApi.pub, add fb_HAManifest to your PLC, or enter individual sub-objects such as Main.lightLiving.",
       "objects_not_found": "None of the supplied objects could be read from the PLC. Verify exact case-sensitive Mosaic names (e.g. Main.lightLiving).",
       "pub_file_too_big": "PLC reported TecoApi error 500.011 (TecoApi.pub exceeds Tecomat's hard 128 KB limit). Trim {PUBLIC_API} variables (e.g. use fb_HALocalButton for local switches) and recompile in Mosaic.",
       "unknown": "Unexpected error occurred."

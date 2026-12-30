@@ -7,6 +7,7 @@ import importlib.util
 import sys
 import types
 from contextlib import contextmanager
+from dataclasses import dataclass
 from enum import Enum, IntFlag, StrEnum
 from typing import Any
 
@@ -81,12 +82,17 @@ def install_stubs() -> None:
     class UnitOfInformation(StrEnum):
         KILOBYTES = "kB"
 
+    class UnitOfRatio(StrEnum):
+        PARTS_PER_MILLION = "ppm"
+
     const_mod.Platform = Platform
     const_mod.EntityCategory = EntityCategory
     const_mod.PERCENTAGE = "%"
+    const_mod.CONCENTRATION_PARTS_PER_MILLION = "ppm"
     const_mod.UnitOfTemperature = UnitOfTemperature
     const_mod.UnitOfTime = UnitOfTime
     const_mod.UnitOfInformation = UnitOfInformation
+    const_mod.UnitOfRatio = UnitOfRatio
     const_mod.CONF_USERNAME = "username"
     const_mod.CONF_PASSWORD = "password"
     const_mod.ATTR_TEMPERATURE = "temperature"
@@ -338,7 +344,44 @@ def install_stubs() -> None:
     # homeassistant.helpers.device_registry
     dr_mod = _pkg("homeassistant.helpers.device_registry")
     dr_mod.CONNECTION_NETWORK_MAC = "mac"
-    dr_mod.DeviceInfo = dict
+
+    @dataclass
+    class DeviceInfo:
+        identifiers: Any = None
+        connections: Any = None
+        name: str | None = None
+        manufacturer: str | None = None
+        model: str | None = None
+        sw_version: str | None = None
+        hw_version: str | None = None
+        serial_number: str | None = None
+        suggested_area: str | None = None
+        via_device: Any = None
+        via_device_id: str | None = None
+
+    class _DeviceRegistryStub:
+        def __init__(self) -> None:
+            self.devices: dict[str, Any] = {}
+            self._counter = 0
+
+        def async_get_or_create(self, **kwargs: Any) -> Any:
+            key = repr(sorted(kwargs.get("identifiers") or []))
+            if key not in self.devices:
+                self._counter += 1
+                self.devices[key] = types.SimpleNamespace(
+                    id=f"dev_{self._counter}", **kwargs
+                )
+            return self.devices[key]
+
+    def _dr_async_get(hass: Any) -> _DeviceRegistryStub:
+        reg = getattr(hass, "_device_registry", None)
+        if reg is None:
+            reg = _DeviceRegistryStub()
+            hass._device_registry = reg
+        return reg
+
+    dr_mod.DeviceInfo = DeviceInfo
+    dr_mod.async_get = _dr_async_get
 
     def format_mac(mac: str) -> str:
         cleaned = mac.strip().lower().replace("-", "").replace(":", "").replace(".", "")
@@ -435,8 +478,12 @@ def install_stubs() -> None:
         async def async_request_refresh(self) -> None:
             self.refresh_requests += 1
 
+        def _schedule_refresh(self) -> None:
+            """Mirror HA DataUpdateCoordinator._schedule_refresh(self) to guard against shadowing."""
+
         def async_add_listener(self, cb: Any) -> Any:
             self._listeners.append(cb)
+            self._schedule_refresh()
             return lambda: self._listeners.remove(cb)
 
     class CoordinatorEntity:
@@ -650,8 +697,35 @@ def install_stubs() -> None:
         TURN_OFF = 128
         TURN_ON = 256
 
+    class ClimateServiceArgument(StrEnum):
+        HVAC_MODE = "hvac_mode"
+
+    class ClimateEntity:
+        _attr_native_temperature_unit: str | None = None
+
+        @property
+        def native_temperature_unit(self) -> str | None:
+            return self._attr_native_temperature_unit
+
+        @property
+        def native_current_temperature(self) -> float | None:
+            return None
+
+        @property
+        def native_target_temperature(self) -> float | None:
+            return None
+
+        @property
+        def current_temperature(self) -> float | None:
+            return self.native_current_temperature
+
+        @property
+        def target_temperature(self) -> float | None:
+            return self.native_target_temperature
+
     clim_mod.ATTR_HVAC_MODE = "hvac_mode"
+    clim_mod.ClimateServiceArgument = ClimateServiceArgument
     clim_mod.HVACMode = HVACMode
     clim_mod.HVACAction = HVACAction
     clim_mod.ClimateEntityFeature = ClimateEntityFeature
-    clim_mod.ClimateEntity = type("ClimateEntity", (), {})
+    clim_mod.ClimateEntity = ClimateEntity

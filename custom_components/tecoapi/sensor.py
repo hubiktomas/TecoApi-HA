@@ -22,6 +22,15 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+try:
+    from homeassistant.const import UnitOfRatio
+
+    _UNIT_PPM: str = UnitOfRatio.PARTS_PER_MILLION
+except ImportError:
+    from homeassistant.const import CONCENTRATION_PARTS_PER_MILLION
+
+    _UNIT_PPM = CONCENTRATION_PARTS_PER_MILLION
+
 from .coordinator import TecoApiConfigEntry, TecoApiCoordinator
 from .discovery import SensorDescriptor
 from .entity import TecoApiEntity, build_hub_device_info, entry_stable_id
@@ -69,6 +78,8 @@ def _normalize_unit(
         "\ufffdC",
     ):
         return UnitOfTemperature.CELSIUS
+    if stripped.lower() == "ppm":
+        return _UNIT_PPM
     return stripped
 
 

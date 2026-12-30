@@ -231,6 +231,7 @@ class TecoApiRuntimeData:
     slow_coordinator: TecoApiCoordinator
     invert_cover_position: bool
     invert_water_valve_position: bool
+    hub_device_id: str | None = None
 
     def coordinator_for(self, tier: PollTier) -> TecoApiCoordinator:
         """Return the coordinator responsible for the given tier."""

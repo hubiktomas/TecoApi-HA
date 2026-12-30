@@ -538,6 +538,83 @@ class TestConfigFlow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res["data"][CONF_FAST_SCAN_INTERVAL], 3)
         self.assertIs(type(res["data"][CONF_MAX_VARS_PER_BATCH]), int)
 
+    async def test_object_too_large_error_in_step_objects_and_reconfigure(self) -> None:
+        from custom_components.tecoapi.api import TecoApiTooManyVarsError
+
+        flow = self._make_flow()
+        flow._conn_data = {
+            CONF_RESOURCE: "http://192.168.1.100/TecoApi/",
+            CONF_USERNAME: "u",
+            CONF_PASSWORD: "p",
+            CONF_AUTH_TYPE: "digest",
+            CONF_VERIFY_SSL: False,
+            CONF_TIMEOUT: 5.0,
+        }
+        flow._title = "Tecomat CP2000"
+
+        with patch(
+            "custom_components.tecoapi.config_flow.TecoApiClient.async_get_objects",
+            new=AsyncMock(
+                side_effect=TecoApiTooManyVarsError(
+                    "TecoApi 413.004: Too many variables (maximum is 512)", max_vars=512
+                )
+            ),
+        ):
+            res = await flow.async_step_objects({CONF_PUB_TEXT: "Main"})
+        self.assertEqual(res["type"], "form")
+        self.assertEqual(res["errors"]["base"], "object_too_large")
+
+        # Same dedicated hint in Reconfigure flow
+        entry = ConfigEntry(
+            entry_id="rec_big",
+            unique_id="00:11:22:33:44:55",
+            data={
+                CONF_RESOURCE: "http://192.168.1.100/TecoApi/",
+                CONF_USERNAME: "u",
+                CONF_PASSWORD: "p",
+                CONF_AUTH_TYPE: "digest",
+                CONF_VERIFY_SSL: False,
+                CONF_TIMEOUT: 5.0,
+            },
+        )
+        rflow = self._make_flow()
+        rflow._reconfigure_entry = entry
+        with (
+            patch(
+                "custom_components.tecoapi.config_flow._async_validate_connection",
+                new=AsyncMock(
+                    return_value=(
+                        "http://192.168.1.100/TecoApi/",
+                        {"plc": {"type": "CP2000", "mac": "00:11:22:33:44:55"}},
+                        [],
+                        None,
+                    )
+                ),
+            ),
+            patch(
+                "custom_components.tecoapi.config_flow.TecoApiClient.async_get_objects",
+                new=AsyncMock(
+                    side_effect=TecoApiTooManyVarsError(
+                        "TecoApi 413.004: Too many variables (maximum is 512)",
+                        max_vars=512,
+                    )
+                ),
+            ),
+        ):
+            rres = await rflow.async_step_reconfigure(
+                {
+                    CONF_RESOURCE: "192.168.1.100",
+                    CONF_USERNAME: "u",
+                    CONF_PASSWORD: "",
+                    CONF_AUTH_TYPE: "digest",
+                    CONF_VERIFY_SSL: False,
+                    CONF_TIMEOUT: 5.0,
+                    CONF_PUB_TEXT: "Main",
+                }
+            )
+        self.assertEqual(rres["type"], "form")
+        self.assertEqual(rres["errors"]["base"], "object_too_large")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,7 @@ from homeassistant.exceptions import (
     HomeAssistantError,
 )
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
@@ -65,6 +66,7 @@ from .const import (
 )
 from .coordinator import TecoApiConfigEntry, TecoApiCoordinator, TecoApiRuntimeData
 from .discovery import discover_entities, group_leaf_paths, parse_tecoapi_pub
+from .entity import entry_stable_id
 
 _LOGGER = logging.getLogger(__name__)
 _VALID_OBJECT_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\[\],]*$")
@@ -270,6 +272,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: TecoApiConfigEntry) -> b
         in (DISCOVERY_SOURCE_GETLIST, DISCOVERY_SOURCE_MANIFEST),
     )
 
+    # Pre-register PLC hub device so child sub-devices link via modern `via_device_id` (HA 2026.8+)
+    plc = plc_info.get("plc", {}) if isinstance(plc_info, dict) else {}
+    plc_type = str(plc.get("type") or "Foxtrot").strip()
+    family = str(plc.get("family") or "").strip()
+    hub_kwargs: dict[str, Any] = {
+        "config_entry_id": entry.entry_id,
+        "identifiers": {(DOMAIN, entry_stable_id(entry))},
+        "name": entry.title or f"Tecomat {plc_type}",
+        "manufacturer": "Teco",
+        "model": f"{family} {plc_type}".strip(),
+        "sw_version": str(plc.get("version") or "").strip() or None,
+        "serial_number": str(plc.get("serialNumber") or "").strip() or None,
+    }
+    mac = str(plc.get("mac") or "").strip() or None
+    if mac:
+        hub_kwargs["connections"] = {(dr.CONNECTION_NETWORK_MAC, mac)}
+    hub_device = dr.async_get(hass).async_get_or_create(**hub_kwargs)
+
     entry.runtime_data = TecoApiRuntimeData(
         client=client,
         plc_info=plc_info,
@@ -278,6 +298,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TecoApiConfigEntry) -> b
         slow_coordinator=slow_coordinator,
         invert_cover_position=invert_cover,
         invert_water_valve_position=invert_water_valve,
+        hub_device_id=hub_device.id,
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

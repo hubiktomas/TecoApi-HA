@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.2] - 2026-12-30
+
+### Fixed
+- **Home Assistant 2026.8+ / 2026.11+ compatibility (zero deprecation warnings while preserving HA 2024.12+ support):**
+  - `climate.py`: uses `_attr_native_temperature_unit`, `native_current_temperature`, `native_target_temperature`, and `ClimateServiceArgument.HVAC_MODE` on HA 2026.11+ (with automatic fallback on older HA).
+  - `entity.py` & `__init__.py`: constructs `DeviceInfo(**kwargs)` cleanly without deprecated dict subscripting (`info["connections"]` / `info["suggested_area"]`) and pre-registers the PLC hub device so child sub-devices link via modern `via_device_id` on HA 2026.8+ (fallback to `via_device` on older HA).
+  - `sensor.py`: normalizes `"ppm"` units using `UnitOfRatio.PARTS_PER_MILLION` on HA 2026.8+ (fallback to `CONCENTRATION_PARTS_PER_MILLION`).
+- **Actionable `413.004` single-object Config Flow error (`object_too_large`)**: entering an oversized container path such as bare `Main` during Step 2 or Reconfigure now displays a dedicated troubleshooting hint instead of generic `cannot_connect`.
+
+### Added
+- Full **Czech UI translation** (`translations/cs.json`) with automated key-parity test coverage against `strings.json` / `translations/en.json`.
+- Regression test guards in `tests/ha_stubs.py` and `tests/` for `DeviceInfo` dataclass immutability, `via_device_id` hub linking, `ClimateEntity` native temperature properties, and `DataUpdateCoordinator._schedule_refresh()` method-name protection.
+
 ## [2.0.1] - 2026-12-29
 
 ### Fixed

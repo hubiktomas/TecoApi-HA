@@ -1,0 +1,100 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Připojení k PLC Tecomat (TecoApi)",
+        "description": "Zadejte IP adresu nebo URL TecoApi vašeho PLC a přihlašovací údaje nastavené v Mosaic WebMakeru. Doporučujeme ověřování Digest, aby se heslo nikdy nepřenášelo v otevřené podobě.",
+        "data": {
+          "resource": "IP adresa PLC nebo URL TecoApi",
+          "username": "Uživatelské jméno",
+          "password": "Heslo",
+          "auth_type": "Metoda ověřování (Basic nebo Digest)",
+          "verify_ssl": "Ověřovat SSL certifikát",
+          "timeout": "Časový limit HTTP (sekundy)"
+        },
+        "data_description": {
+          "resource": "Například: 192.168.1.100 nebo http://192.168.1.100/TecoApi/ (nevkládejte přihlašovací údaje do URL)"
+        }
+      },
+      "objects": {
+        "title": "Import objektů PLC ({plc_name})",
+        "description": "{discovery_hint}",
+        "data": {
+          "pub_file": "Nahrát soubor SendRoot/TecoApi.pub z Mosaicu",
+          "pub_text": "Nebo vložit obsah TecoApi.pub / vlastní cestu manifestu / cesty objektů"
+        },
+        "data_description": {
+          "pub_text": "Příklad: App.myManifest (vlastní fb_HAManifest), Main.lightLivingroom (jeden na řádek) nebo vložený obsah SendRoot/TecoApi.pub"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Znovu ověřit TecoApi",
+        "description": "Aktualizujte přihlašovací údaje TecoApi nastavené v Mosaic WebMakeru.",
+        "data": {
+          "username": "Uživatelské jméno",
+          "password": "Heslo"
+        }
+      },
+      "reconfigure": {
+        "title": "Překonfigurovat TecoApi",
+        "description": "Aktualizujte připojení, přejděte automaticky na GetList / Main.haManifest (odešlete bez souboru) nebo nahrajte nový SendRoot/TecoApi.pub po přeložení projektu v Mosaicu.",
+        "data": {
+          "resource": "IP adresa PLC nebo URL TecoApi",
+          "username": "Uživatelské jméno",
+          "password": "Nové heslo (ponechte prázdné pro zachování stávajícího)",
+          "auth_type": "Metoda ověřování (Basic nebo Digest)",
+          "verify_ssl": "Ověřovat SSL certifikát",
+          "timeout": "Časový limit HTTP (sekundy)",
+          "pub_file": "Nahrát aktualizovaný TecoApi.pub (volitelné)",
+          "pub_text": "Nebo vložit aktualizovaný TecoApi.pub / cestu manifestu / cesty objektů (volitelné)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Nelze se připojit k PLC Tecomat. Zkontrolujte IP/URL, síťové spojení a ověřte, že v prohlížeči funguje http://YOUR-PLC-IP/TecoApi/GetInfo.",
+      "invalid_auth": "Ověření selhalo (HTTP 401/403). Zkontrolujte uživatelské jméno a heslo v WebMakeru a zkuste přepnout mezi metodami Digest a Basic.",
+      "invalid_url": "Neplatná adresa nebo URL PLC. Použijte http:// nebo https:// s platným názvem hostitele/IP a nevkládejte přihlašovací údaje do URL.",
+      "invalid_pub_file": "Nahraný soubor TecoApi.pub se nepodařilo přečíst.",
+      "manifest_read_error": "Blok fb_HAManifest byl v PLC nalezen, ale nepodařilo se otevřít TecoApi.pub. Zkontrolujte nastavení Export/Posílání souborů do PLC v Mosaicu a proměnnou Main.haManifest.lastErr, nebo nahrajte TecoApi.pub ručně.",
+      "no_objects": "Nebyly nalezeny žádné platné objekty PLC. Nahrajte SendRoot/TecoApi.pub, zadejte platnou cestu fb_HAManifest nebo alespoň jednu kořenovou cestu objektu.",
+      "object_too_large": "Zadaný objekt PLC (např. samotné 'Main') překračuje limit proměnných pro jeden dotaz GetObject (TecoApi 413.004). Nahrajte SendRoot/TecoApi.pub, přidejte do PLC blok fb_HAManifest nebo uveďte jednotlivé podobjekty, např. Main.lightLiving.",
+      "objects_not_found": "Žádný ze zadaných objektů se nepodařilo z PLC přečíst. Zkontrolujte přesné názvy z Mosaicu včetně velikosti písmen (např. Main.lightLiving).",
+      "pub_file_too_big": "PLC vrátilo chybu TecoApi 500.011 (soubor TecoApi.pub překročil pevný limit 128 KB). Omezte počet proměnných {PUBLIC_API} (např. použijte fb_HALocalButton pro lokální tlačítka) a znovu přeložte projekt v Mosaicu.",
+      "unknown": "Došlo k neočekávané chybě."
+    },
+    "abort": {
+      "already_configured": "Toto PLC Tecomat je již nakonfigurováno.",
+      "reauth_successful": "Opětovné ověření bylo úspěšné.",
+      "reconfigure_successful": "Překonfigurování bylo úspěšné.",
+      "wrong_device": "Připojené PLC neodpovídá zařízení nakonfigurovanému pro tuto položku."
+    }
+  },
+  "selector": {
+    "auth_type": {
+      "options": {
+        "basic": "Basic",
+        "digest": "Digest (doporučeno)"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Dotazování a chování TecoApi",
+        "description": "Upravte dvouvrstvé intervaly dotazování, velikost dávek, události tlačítek a polaritu polohy.",
+        "data": {
+          "fast_scan_interval": "Rychlý interval dotazování (světla, spínače, žaluzie, PIR, alarm, tlačítka)",
+          "slow_scan_interval": "Pomalý interval dotazování (teploty, vlhkost, topné ventily, diagnostika PLC)",
+          "max_vars_per_batch": "Max. počet listových proměnných v jedné dávce GetObject",
+          "enable_buttons": "Vytvářet entity událostí tlačítek (fb_HAButton klik/dlouhý stisk)",
+          "enable_button_triggers": "Vytvářet virtuální spouštěče klik / dlouhý stisk (apiClick / apiPress)",
+          "invert_cover_position": "Invertovat polohu žaluzií/rolet (0 % v PLC = 100 % otevřeno v HA)",
+          "invert_water_valve_position": "Invertovat polohu vodního ventilu (0 % v PLC = 100 % otevřeno v HA)"
+        },
+        "data_description": {
+          "max_vars_per_batch": "Foxtrot CP-2xxx: výchozí 250 (limit 256 nebo 512 dle firmware). Foxtrot CP-1xxx / TC700: doporučeno 100 (limit 128). Při překročení se automaticky přizpůsobí a rozdělí."
+        }
+      }
+    }
+  }
+}

@@ -41,6 +41,7 @@ from .api import (
     TecoApiError,
     TecoApiManifestError,
     TecoApiPubTooBigError,
+    TecoApiTooManyVarsError,
     normalize_resource_url,
 )
 from .const import (
@@ -420,6 +421,8 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
                     errors["base"] = "invalid_auth"
                 except TecoApiPubTooBigError:
                     errors["base"] = "pub_file_too_big"
+                except TecoApiTooManyVarsError:
+                    errors["base"] = "object_too_large"
                 except TecoApiManifestError as err:
                     self._manifest_error = str(err)
                     errors["base"] = "manifest_read_error"
@@ -682,6 +685,8 @@ class TecoApiConfigFlow(ConfigFlow, domain=DOMAIN):
                         errors["base"] = "invalid_auth"
                     except TecoApiPubTooBigError:
                         errors["base"] = "pub_file_too_big"
+                    except TecoApiTooManyVarsError:
+                        errors["base"] = "object_too_large"
                     except TecoApiManifestError:
                         errors["base"] = "manifest_read_error"
                     except TecoApiError:

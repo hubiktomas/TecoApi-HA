@@ -12,10 +12,25 @@ from .const import DOMAIN
 from .coordinator import TecoApiConfigEntry, TecoApiCoordinator
 from .discovery import DeviceDescriptor, EntityDescriptor
 
+_SUPPORTS_VIA_DEVICE_ID = "via_device_id" in getattr(
+    DeviceInfo, "__dataclass_fields__", {}
+)
+
 
 def entry_stable_id(entry: TecoApiConfigEntry) -> str:
     """Return a hardware-stable identifier (MAC/serial unique_id) with entry_id fallback."""
     return entry.unique_id or entry.entry_id
+
+
+def _parent_device_kwargs(entry: TecoApiConfigEntry) -> dict[str, Any]:
+    """Return modern `via_device_id` (HA 2026.8+) or legacy `via_device` link kwargs."""
+    runtime = getattr(entry, "runtime_data", None)
+    hub_device_id = (
+        getattr(runtime, "hub_device_id", None) if runtime is not None else None
+    )
+    if _SUPPORTS_VIA_DEVICE_ID:
+        return {"via_device_id": hub_device_id} if hub_device_id else {}
+    return {"via_device": (DOMAIN, entry_stable_id(entry))}
 
 
 def build_hub_device_info(
@@ -31,17 +46,17 @@ def build_hub_device_info(
     mac = str(plc.get("mac") or "").strip() or None
     hub_id = entry_stable_id(entry)
 
-    info = DeviceInfo(
-        identifiers={(DOMAIN, hub_id)},
-        name=entry.title or f"Tecomat {plc_type}",
-        manufacturer="Teco",
-        model=model,
-        sw_version=sw_version,
-        serial_number=serial,
-    )
+    kwargs: dict[str, Any] = {
+        "identifiers": {(DOMAIN, hub_id)},
+        "name": entry.title or f"Tecomat {plc_type}",
+        "manufacturer": "Teco",
+        "model": model,
+        "sw_version": sw_version,
+        "serial_number": serial,
+    }
     if mac:
-        info["connections"] = {(CONNECTION_NETWORK_MAC, mac)}
-    return info
+        kwargs["connections"] = {(CONNECTION_NETWORK_MAC, mac)}
+    return DeviceInfo(**kwargs)
 
 
 def build_child_device_info(
@@ -49,16 +64,16 @@ def build_child_device_info(
 ) -> DeviceInfo:
     """Build DeviceInfo for a logical PLC sub-device (room controller, valve, cover, Jablotron)."""
     hub_id = entry_stable_id(entry)
-    info = DeviceInfo(
-        identifiers={(DOMAIN, f"{hub_id}:{device.key}")},
-        via_device=(DOMAIN, hub_id),
-        name=device.name,
-        manufacturer=device.manufacturer,
-        model=device.model,
-    )
+    kwargs: dict[str, Any] = {
+        "identifiers": {(DOMAIN, f"{hub_id}:{device.key}")},
+        "name": device.name,
+        "manufacturer": device.manufacturer,
+        "model": device.model,
+        **_parent_device_kwargs(entry),
+    }
     if device.area:
-        info["suggested_area"] = device.area
-    return info
+        kwargs["suggested_area"] = device.area
+    return DeviceInfo(**kwargs)
 
 
 class TecoApiEntity(CoordinatorEntity[TecoApiCoordinator]):

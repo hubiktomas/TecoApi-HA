@@ -439,6 +439,86 @@ class TestInitServicesAndDiagnostics(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await async_setup_entry(hass, entry_fb))
         mock_fb_objs.assert_awaited_with(["Main.lightLiving"])
 
+    async def test_ha_2026_compat_device_info_climate_and_coordinator(
+        self,
+    ) -> None:
+        """Verify HA 2026.8+/2026.11+ compatibility: via_device_id, native climate, and _schedule_refresh."""
+        from custom_components.tecoapi.climate import TecoApiClimate
+        from custom_components.tecoapi.entity import build_child_device_info, build_hub_device_info
+
+        hass = HomeAssistant()
+        entry = ConfigEntry(
+            entry_id="compat_1",
+            unique_id="00:11:22:33:44:99",
+            data={
+                CONF_RESOURCE: "http://192.168.1.100/TecoApi/",
+                CONF_OBJECT_ROOTS: list(FULL_OBJECTS.keys()),
+            },
+        )
+        with (
+            patch(
+                "custom_components.tecoapi.TecoApiClient.async_get_info",
+                new=AsyncMock(return_value=SAMPLE_INFO),
+            ),
+            patch(
+                "custom_components.tecoapi.TecoApiClient.async_get_objects",
+                new=AsyncMock(return_value=FULL_OBJECTS),
+            ),
+        ):
+            self.assertTrue(await async_setup_entry(hass, entry))
+
+        # 1. Hub device pre-registered and child devices link via modern via_device_id (no dict subscripting)
+        hub_id = entry.runtime_data.hub_device_id
+        self.assertIsNotNone(hub_id)
+        hub_info = build_hub_device_info(entry, SAMPLE_INFO)
+        self.assertTrue(hub_info.connections)
+        first_child = next(iter(entry.runtime_data.discovery.devices.values()))
+        child_info = build_child_device_info(entry, first_child)
+        self.assertEqual(child_info.via_device_id, hub_id)
+        self.assertIsNone(child_info.via_device)
+
+        # 2. Coordinator must NOT shadow DataUpdateCoordinator._schedule_refresh(self)
+        unsub = entry.runtime_data.fast_coordinator.async_add_listener(lambda: None)
+        unsub()
+
+        # 3. Climate uses native_* properties on HA 2026.11+
+        self.assertTrue(hasattr(TecoApiClimate, "native_current_temperature"))
+        self.assertTrue(hasattr(TecoApiClimate, "native_target_temperature"))
+        self.assertEqual(TecoApiClimate._attr_native_temperature_unit, "°C")
+
+    def test_translations_en_and_cs_parity(self) -> None:
+        """Verify strings.json == en.json and exact key parity with cs.json, zero HTML brackets."""
+        import json
+        import pathlib
+
+        comp_dir = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / "custom_components"
+            / "tecoapi"
+        )
+        strings_raw = (comp_dir / "strings.json").read_text(encoding="utf-8")
+        en_raw = (comp_dir / "translations" / "en.json").read_text(encoding="utf-8")
+        cs_raw = (comp_dir / "translations" / "cs.json").read_text(encoding="utf-8")
+        for label, raw in (("strings.json", strings_raw), ("en.json", en_raw), ("cs.json", cs_raw)):
+            self.assertNotIn("<", raw, f"HTML angle bracket in {label}")
+            self.assertNotIn(">", raw, f"HTML angle bracket in {label}")
+        strings_data = json.loads(strings_raw)
+        en_data = json.loads(en_raw)
+        cs_data = json.loads(cs_raw)
+        self.assertEqual(strings_data, en_data)
+
+        def _leaf_keys(d: dict, prefix: str = "") -> set[str]:
+            out: set[str] = set()
+            for k, v in d.items():
+                p = f"{prefix}.{k}" if prefix else k
+                if isinstance(v, dict):
+                    out |= _leaf_keys(v, p)
+                else:
+                    out.add(p)
+            return out
+
+        self.assertEqual(_leaf_keys(strings_data), _leaf_keys(cs_data))
+
 
 if __name__ == "__main__":
     unittest.main()
