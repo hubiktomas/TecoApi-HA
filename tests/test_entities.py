@@ -1072,6 +1072,27 @@ class TestTecoApiEntities(unittest.IsolatedAsyncioTestCase):
         btn._handle_coordinator_update()
         self.assertEqual(btn.fired_events[-1], ("click", {"count": 1, "delta": 1}))
 
+    def test_array_root_sensors_resolve_indexed_values(self) -> None:
+        """Coordinator get_value must resolve 1D/2D indexed paths on array poll roots."""
+        data = {
+            "Main.arr": [10, 20, 30],
+            "Main.mat": [[1.0, 2.5], [3.0, 4.0]],
+            "Main.arrStr": ["a", "b", "c"],
+        }
+        entry, _client, coord = self._make_coord(data, tier="slow")
+        disc = discover_entities(data)
+        sensors = {
+            s.value_path: TecoApiSensor(entry, coord, s, SAMPLE_GET_INFO)
+            for s in disc.sensors
+        }
+        self.assertEqual(sensors["Main.arr[0]"].native_value, 10)
+        self.assertEqual(sensors["Main.arr[1]"].native_value, 20)
+        self.assertEqual(sensors["Main.arr[2]"].native_value, 30)
+        self.assertEqual(sensors["Main.mat[0][1]"].native_value, 2.5)
+        self.assertEqual(sensors["Main.mat[1][0]"].native_value, 3.0)
+        self.assertEqual(sensors["Main.arrStr[2]"].native_value, "c")
+        self.assertEqual(coord.get_value("Main.mat", "Main.mat[0,1]"), 2.5)
+
 
 if __name__ == "__main__":
     unittest.main()

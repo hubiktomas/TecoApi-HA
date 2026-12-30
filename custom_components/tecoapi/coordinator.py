@@ -214,6 +214,11 @@ class TecoApiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return extract_path(root_val, rel_path)
             return None
 
+        if full_path.startswith(f"{poll_path}[") and isinstance(root_val, list):
+            return extract_path(
+                {"_root": root_val}, f"_root{full_path[len(poll_path) :]}"
+            )
+
         # Fallback if a path was polled at another granularity
         return extract_path(self.data, full_path)
 

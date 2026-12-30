@@ -160,11 +160,20 @@ if _HAS_REAL_HA:
             )
             assert get_resp == {"object": "Main.arr[2]", "value": 30}
 
+            # Verify array root sensors resolve indexed elements cleanly (not unknown)
+            arr1_eid = ent_reg.async_get_entity_id(
+                "sensor", DOMAIN, f"{entry.unique_id}_Main.arr[1]"
+            )
+            assert arr1_eid is not None
+            arr1_state = hass.states.get(arr1_eid)
+            assert arr1_state is not None
+            assert arr1_state.state == "20"
+
             # Advance HA clock to fire real periodic fast (2s) and slow (15s) coordinator polls
             get_before = plc.get_object_calls
             info_before = plc.get_info_calls
             async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=16))
-            await hass.async_block_till_done()
+            await hass.async_block_till_done(wait_background_tasks=True)
             assert plc.get_object_calls > get_before
             assert plc.get_info_calls > info_before
 
@@ -184,6 +193,9 @@ if _HAS_REAL_HA:
             await asyncio.sleep(0)
             await hass.async_block_till_done(wait_background_tasks=True)
         finally:
+            if entry.state.name == "LOADED":
+                await hass.config_entries.async_unload(entry.entry_id)
+                await hass.async_block_till_done(wait_background_tasks=True)
             await plc.stop()
 
     def test_real_ha_coordinator_namespace_collision_guard() -> None:
@@ -274,4 +286,7 @@ if _HAS_REAL_HA:
             await asyncio.sleep(0)
             await hass.async_block_till_done(wait_background_tasks=True)
         finally:
+            if entry.state.name == "LOADED":
+                await hass.config_entries.async_unload(entry.entry_id)
+                await hass.async_block_till_done(wait_background_tasks=True)
             await plc.stop()
