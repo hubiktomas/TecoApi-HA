@@ -48,6 +48,25 @@ class TestMosaicStLibrary(unittest.TestCase):
                 src.count("*)"),
                 f"Unbalanced comments in {path.name}",
             )
+            # Mosaic ST does not allow nested (* ... (* ... *) ... *) block comments
+            depth = 0
+            idx = 0
+            while idx < len(src):
+                if src[idx : idx + 2] == "(*":
+                    depth += 1
+                    self.assertLessEqual(
+                        depth, 1, f"Nested '(*' comment in {path.name} (unsupported by Mosaic)"
+                    )
+                    idx += 2
+                elif src[idx : idx + 2] == "*)":
+                    depth -= 1
+                    self.assertGreaterEqual(
+                        depth, 0, f"Unmatched '*)' comment in {path.name}"
+                    )
+                    idx += 2
+                else:
+                    idx += 1
+            self.assertEqual(depth, 0, f"Unclosed '(*' comment in {path.name}")
             text = _strip_comments(src)
 
             fb_m = re.search(r"\bFUNCTION_BLOCK\s+([A-Za-z_][A-Za-z0-9_]*)", text)

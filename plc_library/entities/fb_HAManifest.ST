@@ -11,11 +11,11 @@
 
    Requires Mosaic library: FileLib (already included in standard Mosaic installations).
 
-   Usage in prgMain.ST (recommended instance name: `haManifest`):
+   Usage in prgMain.ST (recommended instance name: haManifest):
      VAR
        haManifest : fb_HAManifest;
      END_VAR
-     haManifest(); (* auto-discovered by Home Assistant as Main.haManifest *) *)
+     haManifest(); -- auto-discovered by Home Assistant as Main.haManifest *)
 
 FUNCTION_BLOCK fb_HAManifest
   VAR_INPUT
