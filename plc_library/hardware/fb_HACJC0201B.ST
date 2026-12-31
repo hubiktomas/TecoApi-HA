@@ -38,9 +38,9 @@ FUNCTION_BLOCK fb_HACJC0201B
   VAR_IN_OUT
   END_VAR
   VAR
-    jalousie    : fb_HAJalousie;    (* HA-exposed blind/cover controller *)
-    buttonLeft  : fb_HALocalButton; (* local DOWN wall button wired to DI2 (0 PUBLIC_API vars) *)
-    buttonRight : fb_HALocalButton; (* local UP wall button wired to DI1 (0 PUBLIC_API vars) *)
+    jalousie : fb_HAJalousie;    (* HA-exposed blind/cover controller *)
+    buttonUp : fb_HALocalButton; (* local UP wall button wired to DI1 (0 PUBLIC_API vars) *)
+    buttonDw : fb_HALocalButton; (* local DOWN wall button wired to DI2 (0 PUBLIC_API vars) *)
 
     apiName {PUBLIC_API} : string [48]; (* [R] HA device display name *)
     apiArea {PUBLIC_API} : string [32]; (* [R] HA room / suggested_area *)
@@ -51,20 +51,20 @@ FUNCTION_BLOCK fb_HACJC0201B
   apiName := name;
   apiArea := area;
 
-  buttonLeft(
-    in        := modulein.DI.DI2,
-    pressTime := pressTime,
-    name      := name + ' down',
-    click     => dwClick,
-    press     => dwPress
-  );
-
-  buttonRight(
+  buttonUp(
     in        := modulein.DI.DI1,
     pressTime := pressTime,
     name      := name + ' up',
     click     => upClick,
     press     => upPress
+  );
+
+  buttonDw(
+    in        := modulein.DI.DI2,
+    pressTime := pressTime,
+    name      := name + ' down',
+    click     => dwClick,
+    press     => dwPress
   );
 
   jalousie(

@@ -158,7 +158,7 @@ Ready-to-wire wrappers for specific Tecomat CIB modules and the Jablotron JA-107
 | [`hardware/fb_HACJC0201B.ST`](REFERENCE.md#fb_hacjc0201b) | Tecomat **C-JC-0201B** blind/jalousie actuator | `fb_HAJalousie`, `fb_HALocalButton` (×2) | Single HA device with `cover` (open/close/stop/tilt/position) + `Block controls` switch (0 stray button entities) |
 | [`hardware/fb_HAJalousieController.ST`](REFERENCE.md#fb_hajalousiecontroller) | Multi-switch blind controller (**C-JC-0201B** or any 2-relay DO) | `fb_HAJalousie` | Single HA device with `cover` + `Block controls` switch; safely combines up to 3 physical UP/DOWN switch pairs |
 | [`hardware/fb_HACIR0203M.ST`](REFERENCE.md#fb_hacir0203m) | Tecomat **C-IR-0203M** (2× DI, 2× relay DO, 2× AI, 1× AO) | `fb_HAButton` (×2), `fb_HARelay` (×2) | Single HA device with 2 button `event`s (+ optional triggers) & 2 `switch`/`light` relays (+ pulse controls) |
-| [`hardware/fb_HACIT0200S.ST`](REFERENCE.md#fb_hacit0200s) | Tecomat **C-IT-0200S** (2× DI wall switch, 2× AI) | `fb_HAButton` (×2) | Single HA device with left & right button `event`s (+ optional virtual triggers); passes through `ai1`/`ai2` |
+| [`hardware/fb_HACIT0200S.ST`](REFERENCE.md#fb_hacit0200s) | Tecomat **C-IT-0200S** (2× DI wall switch, 2× AI) | `fb_HAButton` (×2) | Single HA device with 2 button `event`s (`DI1`/`DI2` + optional virtual triggers); passes through `ai1`/`ai2` |
 | [`hardware/fb_HAJablotron.ST`](REFERENCE.md#fb_hajablotron) | **Jablotron JA-107K** (`JablotronLib` `fbJablotron107`) | Standalone | Alarm device: 5 named sections (Arm Away + Arm Home + Disarm), consolidated Fire/Flood/Intruder/Panic/Fault sensors, 7 PG `switch`es, 5 configurable `perf1..5` door/gate sensors |
 
 ---

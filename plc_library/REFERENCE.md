@@ -645,22 +645,22 @@ Wrapper for the Tecomat **C-IR-0203M** universal I/O module (2× DI, 2× relay D
 
 | Section | Variables |
 |---|---|
-| **`VAR_INPUT`** | `name`, `area`, `modulein : TCIB_C_IR_0203M_IN`, `pressTime := T#750ms`, `btn1Name`, `btn2Name`, `relay{1,2}Name`, `relay{1,2}Type := 'switch'`, `relay{1,2}Class := 'switch'`, `relay{1,2}Icon`, `relay{1,2}On/Off/Toggle/Reset (R_EDGE)`, `relay{1,2}PulseTime := T#0s`, `ao1 : REAL := 0.0` |
-| **`VAR_OUTPUT`** | `moduleout : TCIB_C_IR_0203M_OUT`, `btn{1,2}Click`, `btn{1,2}Press`, `relay{1,2}Out : BOOL`, `ai1`, `ai2 : REAL`, `ai1Valid`, `ai2Valid : BOOL` |
+| **`VAR_INPUT`** | `name`, `area`, `modulein : TCIB_C_IR_0203M_IN`, `pressTime := T#750ms`, `button1Name`, `button2Name`, `relay{1,2}Name`, `relay{1,2}Type := 'switch'`, `relay{1,2}Class := 'switch'`, `relay{1,2}Icon`, `relay{1,2}On/Off/Toggle/Reset (R_EDGE)`, `relay{1,2}PulseTime := T#0s`, `ao1 : REAL := 0.0` |
+| **`VAR_OUTPUT`** | `moduleout : TCIB_C_IR_0203M_OUT`, `button{1,2}Click`, `button{1,2}Press`, `relay{1,2}Out : BOOL`, `ai1`, `ai2 : REAL`, `ai1Valid`, `ai2Valid : BOOL` |
 | **`{PUBLIC_API}`** | `apiName`, `apiArea` + nested `button1.*`, `button2.*`, `relay1.*`, `relay2.*` |
 
 ---
 
 ### `fb_HACIT0200S`
-**File**: [`hardware/fb_HACIT0200S.ST`](hardware/fb_HACIT0200S.ST) · **Requires**: `entities/fb_HAButton`, CIB `TCIB_C_IT_0200S_IN` · **HA Entities**: Single HA device with left (`DI2`) & right (`DI1`) button `event`s (+ optional virtual triggers)
+**File**: [`hardware/fb_HACIT0200S.ST`](hardware/fb_HACIT0200S.ST) · **Requires**: `entities/fb_HAButton`, CIB `TCIB_C_IT_0200S_IN` · **HA Entities**: Single HA device with button 1 (`DI1`) & button 2 (`DI2`) `event`s (+ optional virtual triggers)
 
 Wrapper for the Tecomat **C-IT-0200S** 2-input wall switch & analog input module. Exposes both push-buttons under one HA device and passes through `ai1`/`ai2` + validity flags for optional external `fb_HASensorTemp` / `fb_HASensor` wiring.
 
 | Section | Variables |
 |---|---|
-| **`VAR_INPUT`** | `name : STRING[48]`, `area : STRING[32] := ''`, `modulein : TCIB_C_IT_0200S_IN`, `pressTime : TIME := T#750ms`, `leftName`, `rightName : STRING[48] := ''` |
-| **`VAR_OUTPUT`** | `leftClick`, `leftPress`, `rightClick`, `rightPress : BOOL`, `ai1`, `ai2 : REAL`, `ai1Valid`, `ai2Valid : BOOL` |
-| **`{PUBLIC_API}`** | `apiName`, `apiArea` + nested `buttonLeft.*`, `buttonRight.*` |
+| **`VAR_INPUT`** | `name : STRING[48]`, `area : STRING[32] := ''`, `modulein : TCIB_C_IT_0200S_IN`, `pressTime : TIME := T#750ms`, `button1Name`, `button2Name : STRING[48] := ''` |
+| **`VAR_OUTPUT`** | `button1Click`, `button1Press`, `button2Click`, `button2Press : BOOL`, `ai1`, `ai2 : REAL`, `ai1Valid`, `ai2Valid : BOOL` |
+| **`{PUBLIC_API}`** | `apiName`, `apiArea` + nested `button1.*`, `button2.*` |
 
 ---
 

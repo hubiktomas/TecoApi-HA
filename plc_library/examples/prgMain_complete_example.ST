@@ -124,11 +124,11 @@
     moduleout   => cib_cir_utility_OUT
   );
   citBedroom(
-    name      := 'Bedroom switch',
-    area      := 'Bedroom',
-    leftName  := 'Bedside left',
-    rightName := 'Bedside right',
-    modulein  := cib_cit_bedroom_IN
+    name        := 'Bedroom switch',
+    area        := 'Bedroom',
+    button1Name := 'Bedside 1',
+    button2Name := 'Bedside 2',
+    modulein    := cib_cit_bedroom_IN
   );
 
   (* 7. Motorized water shutoff valve *)

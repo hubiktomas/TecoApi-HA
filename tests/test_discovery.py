@@ -609,15 +609,15 @@ class TestPubParsingAndDiscovery(unittest.TestCase):
             "Main.citStudy": {
                 "apiName": "Study switch",
                 "apiArea": "Study",
-                "buttonLeft": {
-                    "apiName": "Study left",
+                "button1": {
+                    "apiName": "Study button 1",
                     "apiType": "event",
                     "apiClass": "button",
                     "apiClickCnt": 1,
                     "apiPressCnt": 0,
                 },
-                "buttonRight": {
-                    "apiName": "Study right",
+                "button2": {
+                    "apiName": "Study button 2",
                     "apiType": "event",
                     "apiClass": "button",
                     "apiClickCnt": 2,

@@ -8,8 +8,8 @@ FUNCTION_BLOCK fb_HACIR0203M
     area            : string [32] := '';         (* optional HA room / suggested_area *)
     modulein        : TCIB_C_IR_0203M_IN;        (* CIB module input struct from IOConfigurator *)
     pressTime       : time := T#750ms;           (* hold duration separating short click from long press *)
-    btn1Name        : string [48] := '';         (* optional button 1 display name; blank = name + ' button 1' *)
-    btn2Name        : string [48] := '';         (* optional button 2 display name; blank = name + ' button 2' *)
+    button1Name     : string [48] := '';         (* optional button 1 (DI1) display name; blank = name + ' button 1' *)
+    button2Name     : string [48] := '';         (* optional button 2 (DI2) display name; blank = name + ' button 2' *)
     relay1Name      : string [48] := '';         (* optional relay 1 display name; blank = name + ' relay 1' *)
     relay1Type      : string [16] := 'switch';   (* relay 1 HA platform: 'switch' or 'light' *)
     relay1Class     : string [16] := 'switch';   (* relay 1 HA device class: 'switch', 'outlet', or 'onoff' *)
@@ -32,10 +32,10 @@ FUNCTION_BLOCK fb_HACIR0203M
   END_VAR
   VAR_OUTPUT
     moduleout : TCIB_C_IR_0203M_OUT; (* CIB module output struct; wire to IOConfigurator OUT *)
-    btn1Click : bool;                (* 1-scan pulse on button 1 short click or HA virtual click *)
-    btn1Press : bool;                (* TRUE while button 1 long press is active *)
-    btn2Click : bool;                (* 1-scan pulse on button 2 short click or HA virtual click *)
-    btn2Press : bool;                (* TRUE while button 2 long press is active *)
+    button1Click : bool;                (* 1-scan pulse on button 1 (DI1) short click or HA virtual click *)
+    button1Press : bool;                (* TRUE while button 1 (DI1) long press is active *)
+    button2Click : bool;                (* 1-scan pulse on button 2 (DI2) short click or HA virtual click *)
+    button2Press : bool;                (* TRUE while button 2 (DI2) long press is active *)
     relay1Out : bool;                (* live relay 1 output state *)
     relay2Out : bool;                (* live relay 2 output state *)
     ai1       : real;                (* raw analog input 1 value from modulein.AI1 *)
@@ -64,14 +64,14 @@ FUNCTION_BLOCK fb_HACIR0203M
   apiName := name;
   apiArea := area;
 
-  IF btn1Name <> '' THEN
-    _b1Name := btn1Name;
+  IF button1Name <> '' THEN
+    _b1Name := button1Name;
   ELSE
     _b1Name := name + ' button 1';
   END_IF;
 
-  IF btn2Name <> '' THEN
-    _b2Name := btn2Name;
+  IF button2Name <> '' THEN
+    _b2Name := button2Name;
   ELSE
     _b2Name := name + ' button 2';
   END_IF;
@@ -92,16 +92,18 @@ FUNCTION_BLOCK fb_HACIR0203M
     in        := modulein.DI.DI1,
     pressTime := pressTime,
     name      := _b1Name,
-    click     => btn1Click,
-    press     => btn1Press
+    area      := area,
+    click     => button1Click,
+    press     => button1Press
   );
 
   button2(
     in        := modulein.DI.DI2,
     pressTime := pressTime,
     name      := _b2Name,
-    click     => btn2Click,
-    press     => btn2Press
+    area      := area,
+    click     => button2Click,
+    press     => button2Press
   );
 
   relay1(
