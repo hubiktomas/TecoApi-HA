@@ -1,6 +1,6 @@
 [project]
 name = "tecoapi-ha"
-version = "2.1.0"
+version = "2.1.1"
 description = "Modern Home Assistant HACS custom integration and Mosaic Structured Text library for Teco Tecomat Foxtrot (CP-1xxx / CP-2000) and TC700 PLCs via TecoApi."
 readme = "README.md"
 license = {text = "AGPL-3.0-only"}

@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.1] - 2026-12-31
+
+### Fixed
+- **Mosaic ST compilation fixes (`fb_HAManifest.ST`)**:
+  - Removed nested `(* ... *)` block comment in the header docstring that caused a Tecomat Mosaic ST syntax error.
+  - Renamed `VAR_OUTPUT` `fileSize` → `pubFileSize` so it no longer shadows `FileLib`'s case-insensitive `FileSize(hFile := _h)` function call (`apiFileSize` over `{PUBLIC_API}` is unchanged).
+
+### Changed
+- **Consistent `area` & `icon` metadata across all HA-exposed ST blocks**:
+  - Added optional `area` and `icon` inputs (and `apiArea` / `apiIcon`) to `fb_HAButton.ST` and `fb_HAValve.ST`, plus matching compatibility inputs on zero-API `fb_HALocalButton.ST` so swapping `fb_HAButton` ↔ `fb_HALocalButton` stays 100% drop-in.
+- **Minimalist CIB hardware ST wrapper standard & normalized button naming**:
+  - Normalized hardware button naming to `button1` (`DI1`) / `button2` (`DI2`) on `fb_HACIT0200S.ST` and `fb_HACIR0203M.ST`, and `buttonUp` (`DI1`) / `buttonDw` (`DI2`) on `fb_HACJC0201B.ST`.
+  - Simplified `fb_HACIR0203M.ST`, `fb_HACIT0200S.ST`, `fb_HACJC0201B.ST`, and `fb_HAJalousieController.ST` to match `fb_HACHC0201FE.ST`: wire `modulein` / `moduleout` and device `name` / `area` without duplicating child FB pins, guard default child names/areas with `= ''` so custom overrides persist, and configure/read child entities directly via Mosaic ST dot-access.
+  - Updated `plc_library/README.md`, `plc_library/REFERENCE.md`, and `plc_library/examples/prgMain_complete_example.ST`.
+- **Expanded static Mosaic ST safety checks (`tests/test_st_logic.py`)**:
+  - Added permanent unit tests rejecting nested `(*` comments, catching case-insensitive scalar-variable vs. function-call shadows, enforcing `name` + `area` on every HA-exposed block, and verifying minimalist hardware wrapper signatures and default-name guards.
+
 ## [2.1.0] - 2026-12-30
 
 ### Security & Safety
