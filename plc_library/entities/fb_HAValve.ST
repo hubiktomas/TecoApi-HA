@@ -4,10 +4,12 @@
 
 FUNCTION_BLOCK fb_HAValve
   VAR_INPUT
-    setPosition       : real := 50.0; (* target opening [0..100%] from heating controller *)
-    currentPositionIn : real;         (* actual valve position feedback [0..100%], e.g. VSTAT.POSITION *)
-    runIn             : bool;         (* actuator motor running feedback, e.g. VSTAT.RUN *)
-    name              : string [48];  (* display name shown in HA *)
+    setPosition       : real := 50.0;     (* target opening [0..100%] from heating controller *)
+    currentPositionIn : real;             (* actual valve position feedback [0..100%], e.g. VSTAT.POSITION *)
+    runIn             : bool;             (* actuator motor running feedback, e.g. VSTAT.RUN *)
+    name              : string [48];      (* display name shown in HA *)
+    area              : string [32] := ''; (* optional HA room / suggested_area (for standalone use) *)
+    icon              : string [32] := ''; (* optional HA MDI icon, e.g. 'mdi:valve' *)
   END_VAR
   VAR_OUTPUT
     out               : real;         (* commanded valve opening [0..100%]; wire to VCONT.POSITION *)
@@ -20,6 +22,8 @@ FUNCTION_BLOCK fb_HAValve
     apiName            {PUBLIC_API} : string [48];             (* [R] display name *)
     apiType            {PUBLIC_API} : string [16] := 'valve';   (* [R] HA platform type *)
     apiClass           {PUBLIC_API} : string [16] := 'heating'; (* [R] proportional heating valve class *)
+    apiArea            {PUBLIC_API} : string [32];             (* [R] optional HA room / suggested_area *)
+    apiIcon            {PUBLIC_API} : string [32];             (* [R] optional custom MDI icon *)
 
     apiSetPosition     {PUBLIC_API} : real; (* [R/W Shadow-Copy] bidirectional target [0..100%] *)
     apiCurrentPosition {PUBLIC_API} : real; (* [R] actual actuator position [0..100%] *)
@@ -66,6 +70,8 @@ FUNCTION_BLOCK fb_HAValve
   run := runIn;
 
   apiName := name;
+  apiArea := area;
+  apiIcon := icon;
   apiRun := run;
   apiCurrentPosition := currentPosition;
   apiOut := out;

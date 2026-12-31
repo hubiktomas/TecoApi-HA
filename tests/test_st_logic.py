@@ -93,6 +93,13 @@ class TestMosaicStLibrary(unittest.TestCase):
         self.assertTrue((PLC_LIB / "hardware" / "fb_HAJablotron.ST").exists())
         self.assertTrue((PLC_LIB / "hardware" / "fb_HAJalousieController.ST").exists())
 
+        # Every HA-exposed FB (except hidden transport fb_HAManifest) must expose name + area consistently
+        for fb_name, (var_in, _var_out) in fb_sigs.items():
+            if fb_name in ("fb_HALocalButton", "fb_HARoomHeating", "fb_HAManifest"):
+                continue
+            self.assertIn("name", var_in, f"{fb_name} missing VAR_INPUT name")
+            self.assertIn("area", var_in, f"{fb_name} missing VAR_INPUT area")
+
         # fb_HALocalButton must remain an exact drop-in for fb_HAButton with zero PUBLIC_API / fb_iButton
         self.assertEqual(fb_sigs["fb_HALocalButton"], fb_sigs["fb_HAButton"])
         local_btn = _strip_comments(

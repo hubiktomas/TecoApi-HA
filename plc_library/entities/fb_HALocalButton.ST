@@ -3,14 +3,16 @@
    local PLC logic (e.g. blind/shutter buttons or wall-display buttons) and do
    not need to be exposed to Home Assistant or iFoxtrot.
 
-   Saves 7 {PUBLIC_API} vars (TecoApi.pub), 4 {PUBLIC_IFOX} vars (iFoxtrot.pub),
+   Saves 9 {PUBLIC_API} vars (TecoApi.pub), 4 {PUBLIC_IFOX} vars (iFoxtrot.pub),
    and RETAIN RAM per button while preserving the exact fb_HAButton interface. *)
 
 FUNCTION_BLOCK fb_HALocalButton
   VAR_INPUT
-    in        : bool;            (* physical push-button digital input: TRUE = pressed *)
-    pressTime : time := T#750ms; (* hold duration separating short click from long press *)
-    name      : string [48];     (* local descriptive name; not exposed over API *)
+    in        : bool;               (* physical push-button digital input: TRUE = pressed *)
+    pressTime : time := T#750ms;    (* hold duration separating short click from long press *)
+    name      : string [48];        (* local descriptive name; not exposed over API *)
+    area      : string [32] := '';  (* optional compatibility pin matching fb_HAButton; not exposed *)
+    icon      : string [32] := '';  (* optional compatibility pin matching fb_HAButton; not exposed *)
   END_VAR
   VAR_OUTPUT
     out      : bool;  (* raw copy of physical input *)

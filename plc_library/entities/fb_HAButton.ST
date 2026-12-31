@@ -5,9 +5,11 @@
 
 FUNCTION_BLOCK fb_HAButton
   VAR_INPUT
-    in        : bool;            (* physical push-button digital input: TRUE = pressed *)
-    pressTime : time := T#750ms; (* hold duration separating short click from long press *)
-    name      : string [48];     (* display name shown in HA *)
+    in        : bool;               (* physical push-button digital input: TRUE = pressed *)
+    pressTime : time := T#750ms;    (* hold duration separating short click from long press *)
+    name      : string [48];        (* display name shown in HA *)
+    area      : string [32] := '';  (* optional HA room / suggested_area, e.g. 'Hall' *)
+    icon      : string [32] := '';  (* optional HA MDI icon, e.g. 'mdi:gesture-tap-button' *)
   END_VAR
   VAR_OUTPUT
     out      : bool;  (* raw copy of physical input *)
@@ -19,9 +21,11 @@ FUNCTION_BLOCK fb_HAButton
   VAR_IN_OUT
   END_VAR
   VAR
-    apiName     {PUBLIC_API} : string [48];            (* [R] button display name *)
-    apiType     {PUBLIC_API} : string [16] := 'event'; (* [R] HA platform type *)
+    apiName     {PUBLIC_API} : string [48];             (* [R] button display name *)
+    apiType     {PUBLIC_API} : string [16] := 'event';  (* [R] HA platform type *)
     apiClass    {PUBLIC_API} : string [16] := 'button'; (* [R] HA EventDeviceClass *)
+    apiArea     {PUBLIC_API} : string [32];             (* [R] optional HA room / suggested_area *)
+    apiIcon     {PUBLIC_API} : string [32];             (* [R] optional custom MDI icon *)
 
     apiClick    {PUBLIC_API} : bool;  (* [Pulse W] virtual short click triggered from HA *)
     apiPress    {PUBLIC_API} : bool;  (* [Pulse W] virtual long press triggered from HA *)
@@ -52,6 +56,8 @@ FUNCTION_BLOCK fb_HAButton
   pressCnt := internaliButton.pressCnt;
 
   apiName := name;
+  apiArea := area;
+  apiIcon := icon;
   apiClickCnt := clickCnt;
   apiPressCnt := pressCnt;
 

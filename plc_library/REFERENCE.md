@@ -126,6 +126,8 @@ Wall switch / push-button detector exposed to Home Assistant. Distinguishes shor
 | `in` | `BOOL` | `false` | Physical push-button digital input (`TRUE` = pressed). |
 | `pressTime` | `TIME` | `T#750ms` | Hold threshold separating short `click` from long `press`. |
 | `name` | `STRING[48]` | `''` | Display name shown in HA. |
+| `area` | `STRING[32]` | `''` | Optional HA room / `suggested_area` (e.g. `'Hall'`). |
+| `icon` | `STRING[32]` | `''` | Optional HA MDI icon (e.g. `'mdi:gesture-tap-button'`). |
 
 #### `VAR_OUTPUT`
 | Variable | Type | Description |
@@ -136,12 +138,14 @@ Wall switch / push-button detector exposed to Home Assistant. Distinguishes shor
 | `clickCnt` | `USINT` | Wrapping (`0..255`) short-click counter. |
 | `pressCnt` | `USINT` | Wrapping (`0..255`) long-press counter. |
 
-#### `{PUBLIC_API}` Variables (7)
+#### `{PUBLIC_API}` Variables (9)
 | Variable | Type | Access | Description / HA Mapping |
 |---|---|---|---|
-| `apiName` | `STRING[48]` | R | Button display name (`apiArea` intentionally omitted to save `TecoApi.pub` space). |
+| `apiName` | `STRING[48]` | R | Button display name. |
 | `apiType` | `STRING[16]` | R | Fixed `'event'`. |
 | `apiClass` | `STRING[16]` | R | Fixed `'button'`. |
+| `apiArea` | `STRING[32]` | R | Optional HA `suggested_area`. |
+| `apiIcon` | `STRING[32]` | R | Optional custom MDI icon. |
 | `apiClick` | `BOOL` | Pulse W | Virtual short click triggered from HA `Click` `button`. |
 | `apiPress` | `BOOL` | Pulse W | Virtual long press triggered from HA `Long press` `button`. |
 | `apiClickCnt` | `USINT` | R | Counter polled by HA `EventEntity` (`click` event). |
@@ -155,7 +159,7 @@ Wall switch / push-button detector exposed to Home Assistant. Distinguishes shor
 Drop-in replacement for `fb_HAButton` with **identical `VAR_INPUT` and `VAR_OUTPUT` signatures** and **zero `{PUBLIC_API}` or `{PUBLIC_IFOX}` variables** (does not embed `fb_iButton`, saving `TecoApi.pub` bytes, `iFoxtrot.pub` bytes, and `RETAIN` RAM). Ideal for blind/shutter wall switches and wall-display navigation buttons.
 
 #### `VAR_INPUT` & `VAR_OUTPUT`
-Identical to [`fb_HAButton`](#fb_habutton) (`in`, `pressTime`, `name` → `out`, `click`, `press`, `clickCnt`, `pressCnt`). Exposes **0 `{PUBLIC_API}` variables**.
+Identical to [`fb_HAButton`](#fb_habutton) (`in`, `pressTime`, `name`, `area`, `icon` → `out`, `click`, `press`, `clickCnt`, `pressCnt`). Exposes **0 `{PUBLIC_API}` variables**.
 
 ---
 
@@ -310,6 +314,8 @@ Proportional heating valve controller (`0..100%`) using clean last-writer-wins S
 | `currentPositionIn` | `REAL` | `0.0` | Actual valve position feedback [`0..100%`] from actuator (`VSTAT.POSITION`). |
 | `runIn` | `BOOL` | `false` | Actuator motor running feedback (`VSTAT.RUN`). |
 | `name` | `STRING[48]` | `''` | Display name shown in HA. |
+| `area` | `STRING[32]` | `''` | Optional HA room / `suggested_area` (for standalone use outside `fb_HACHC0201FE`). |
+| `icon` | `STRING[32]` | `''` | Optional HA MDI icon (e.g. `'mdi:valve'`). |
 
 #### `VAR_OUTPUT`
 | Variable | Type | Description |
@@ -318,8 +324,8 @@ Proportional heating valve controller (`0..100%`) using clean last-writer-wins S
 | `currentPosition` | `REAL` | Pass-through of `currentPositionIn`. |
 | `run` | `BOOL` | Pass-through of `runIn`. |
 
-#### `{PUBLIC_API}` Variables (7)
-`apiName` (R), `apiType` (`'valve'`), `apiClass` (`'heating'`), `apiSetPosition` (R/W Shadow-Copy `0..100%`), `apiCurrentPosition` (R, HA `current_valve_position`), `apiOut` (R, diagnostic `Target position`), `apiRun` (R, diagnostic `Actuator running`).
+#### `{PUBLIC_API}` Variables (9)
+`apiName` (R), `apiType` (`'valve'`), `apiClass` (`'heating'`), `apiArea` (R), `apiIcon` (R), `apiSetPosition` (R/W Shadow-Copy `0..100%`), `apiCurrentPosition` (R, HA `current_valve_position`), `apiOut` (R, diagnostic `Target position`), `apiRun` (R, diagnostic `Actuator running`).
 
 ---
 
