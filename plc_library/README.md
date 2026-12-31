@@ -121,15 +121,15 @@ Hardware-agnostic function blocks representing Home Assistant entities, heating 
 |---|---:|---|---|
 | [`entities/fb_HALight.ST`](REFERENCE.md#fb_halight) | 11 | Switched lighting (`fb_iLight`) with Shadow-Copy `RETAIN` auto-off timer | `light` + `Auto-off timer` config `number` |
 | [`entities/fb_HARelay.ST`](REFERENCE.md#fb_harelay) | 12 | General relay / outdoor light / irrigation pump (`fb_iRelay`) with `entityType` (`'switch'`/`'light'`), PLC-managed `pulseTime` safety (`autoOffOnManual`), and timed pulse trigger | `switch` or `light` + `Pulse duration` config `number` + `Run timed pulse` `button` |
-| [`entities/fb_HAButton.ST`](REFERENCE.md#fb_habutton) | 7 | HA-exposed button: physical clicks/presses increment wrap-safe counters AND HA can trigger virtual clicks/presses | `event` (`click`/`press`) + optional virtual `Click` & `Long press` `button` triggers |
-| [`entities/fb_HALocalButton.ST`](REFERENCE.md#fb_halocalbutton) | **0** | Drop-in local button for blind switches, wall displays, and local-only inputs (zero `TecoApi.pub` & `iFoxtrot.pub` footprint) | None (saves 7 `TecoApi.pub` + 4 `iFoxtrot.pub` vars + `RETAIN` RAM each) |
+| [`entities/fb_HAButton.ST`](REFERENCE.md#fb_habutton) | 9 | HA-exposed button: physical clicks/presses increment wrap-safe counters AND HA can trigger virtual clicks/presses | `event` (`click`/`press`) + optional virtual `Click` & `Long press` `button` triggers |
+| [`entities/fb_HALocalButton.ST`](REFERENCE.md#fb_halocalbutton) | **0** | Drop-in local button for blind switches, wall displays, and local-only inputs (zero `TecoApi.pub` & `iFoxtrot.pub` footprint) | None (saves 9 `TecoApi.pub` + 4 `iFoxtrot.pub` vars + `RETAIN` RAM each) |
 
 ### Covers, Valves & Heating Control
 | Module | `{PUBLIC_API}` Vars | Purpose | HA Entities Unlocked |
 |---|---:|---|---|
 | [`entities/fb_HAJalousie.ST`](REFERENCE.md#fb_hajalousie) | 15 | Lean blind/shutter/window/awning controller (`fb_iJalousie`) with closed-loop `apiSetPosition` (safe mid-travel reversals), optional `rotTimeUp`/`rotTimeDw`, and latched control block | `cover` (open/close/stop/tilt/position slider) + `Block controls` config `switch` |
 | [`entities/fb_HAWaterValve.ST`](REFERENCE.md#fb_hawatervalve) | 15 | Motorized water shutoff valve (`fb_iJalousie`) with Open, Close, and Stop | `valve` (`OPEN`, `CLOSE`, `STOP`, position) |
-| [`entities/fb_HAValve.ST`](REFERENCE.md#fb_havalve) | 7 | Proportional heating valve (`0..100%`) with Shadow-Copy `RETAIN` last-writer-wins (no auto/manual toggle) | `valve` + `Actuator running` `binary_sensor` + `Target position` `sensor` |
+| [`entities/fb_HAValve.ST`](REFERENCE.md#fb_havalve) | 9 | Proportional heating valve (`0..100%`) with Shadow-Copy `RETAIN` last-writer-wins (no auto/manual toggle) | `valve` + `Actuator running` `binary_sensor` + `Target position` `sensor` |
 | [`entities/fb_HARoomHeating.ST`](REFERENCE.md#fb_haroomheating) | **0** | Per-room equitherm floor heating controller: air hysteresis + proportional ramp, floor min comfort & EN 1264 max protection (`0.3 °C` latch hysteresis), frost protection, sensor fail-safe, pump-friendly deadband | Internal PLC controller feeding `fb_HAHeatingManager` & `fb_HACRC0003R.heatingActive` |
 | [`entities/fb_HAHeatingManager.ST`](REFERENCE.md#fb_haheatingmanager) | 9 | Central 1–16 zone equitherm heat-pump anti-cycling manager: Schmitt-trigger hysteresis, 3-stage deficit-weighted minimum open floor area (P3→P2→P1, P0 excluded), output deadband/rate limiter, idle mode, summer valve exercise, optional `heatDemandOut` | `Heating Manager` device (`Heating season` `switch`, `Minimum open floor area` slider, `Open floor area` & `Active zones` `sensor`s, `Bypass` & `Exercise` `binary_sensor`s) |
 
@@ -149,7 +149,7 @@ Hardware-agnostic function blocks representing Home Assistant entities, heating 
 
 ## Layer 2: Hardware-Specific Teco & Alarm Wrappers (`hardware/`)
 
-Ready-to-wire wrappers for specific Tecomat CIB modules and the Jablotron JA-107K alarm panel. Each composes Layer 1 `entities/` blocks and groups them under one Home Assistant device:
+Minimalist, ready-to-wire wrappers for specific Tecomat CIB modules and the Jablotron JA-107K alarm panel. Each composes Layer 1 `entities/` blocks, wires `modulein` / `moduleout` and device `name` / `area` without duplicating child FB pins, and groups them under one Home Assistant device (configure optional child properties or read child outputs directly via ST dot-access, e.g. `cir.relay1.entityType := 'light';`, `blind.jalousie.upDwTime := T#45s;`):
 
 | Module | Target Hardware | Composed Layer 1 Blocks | HA Device / Entities Unlocked |
 |---|---|---|---|

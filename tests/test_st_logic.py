@@ -100,6 +100,31 @@ class TestMosaicStLibrary(unittest.TestCase):
             self.assertIn("name", var_in, f"{fb_name} missing VAR_INPUT name")
             self.assertIn("area", var_in, f"{fb_name} missing VAR_INPUT area")
 
+        # Minimalist CIB hardware wrapper invariants: no duplicated child FB pins & preserve custom child names
+        self.assertEqual(fb_sigs["fb_HACHC0201FE"], (["name", "setPosition", "modulein", "area"], ["moduleout"]))
+        self.assertEqual(fb_sigs["fb_HACJC0201B"], (["name", "area", "modulein"], ["moduleout"]))
+        self.assertEqual(
+            fb_sigs["fb_HACIR0203M"],
+            (["name", "area", "modulein", "ao1"], ["moduleout", "ai1", "ai2", "ai1Valid", "ai2Valid"]),
+        )
+        self.assertEqual(
+            fb_sigs["fb_HACIT0200S"],
+            (["name", "area", "modulein"], ["ai1", "ai2", "ai1Valid", "ai2Valid"]),
+        )
+        self.assertEqual(
+            fb_sigs["fb_HAJalousieController"][1],
+            ["moduleout"],
+        )
+        for hw_name in (
+            "fb_HACHC0201FE.ST",
+            "fb_HACJC0201B.ST",
+            "fb_HACIR0203M.ST",
+            "fb_HACIT0200S.ST",
+            "fb_HAJalousieController.ST",
+        ):
+            hw_txt = _strip_comments((PLC_LIB / "hardware" / hw_name).read_text(encoding="ascii"))
+            self.assertIn(".name = ''", hw_txt, f"{hw_name} must guard default child names with = ''")
+
         # fb_HALocalButton must remain an exact drop-in for fb_HAButton with zero PUBLIC_API / fb_iButton
         self.assertEqual(fb_sigs["fb_HALocalButton"], fb_sigs["fb_HAButton"])
         local_btn = _strip_comments(

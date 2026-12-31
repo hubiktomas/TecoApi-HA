@@ -1,5 +1,7 @@
 (* Turnkey CIB wrapper for Tecomat C-HC-0201F-E proportional heating actuator.
-   Combines fb_HAValve + internal temperature fb_HASensorTemp into one HA device. *)
+   Minimalist hardware wrapper: wires CIB modulein / moduleout and exposes child
+   fb_HAValve (valve) and fb_HASensorTemp (internalTemp) for direct ST dot-access
+   without duplicating child pins (e.g. myValve.internalTemp.offset, myValve.valve.run). *)
 
 FUNCTION_BLOCK fb_HACHC0201FE
   VAR_INPUT
@@ -14,8 +16,8 @@ FUNCTION_BLOCK fb_HACHC0201FE
   VAR_IN_OUT
   END_VAR
   VAR
-    valve        : fb_HAValve;
-    internalTemp : fb_HASensorTemp;
+    valve        : fb_HAValve;      (* proportional 0..100% valve entity *)
+    internalTemp : fb_HASensorTemp; (* actuator internal temperature sensor *)
 
     apiName {PUBLIC_API} : string [48]; (* [R] HA device display name *)
     apiArea {PUBLIC_API} : string [32]; (* [R] HA suggested_area *)
@@ -26,17 +28,19 @@ FUNCTION_BLOCK fb_HACHC0201FE
   apiName := name;
   apiArea := area;
 
-  internalTemp(
-    in := modulein.iTHERM,
-    name := name + ' internal temp'
-  );
+  IF internalTemp.name = '' THEN
+    internalTemp.name := name + ' internal temp';
+  END_IF;
+  internalTemp(in := modulein.iTHERM);
 
+  IF valve.name = '' THEN
+    valve.name := name;
+  END_IF;
   valve(
-    setPosition := setPosition,
-    name := name,
-    runIn := modulein.VSTAT.RUN,
+    setPosition       := setPosition,
+    runIn             := modulein.VSTAT.RUN,
     currentPositionIn := modulein.VSTAT.POSITION,
-    out => moduleout.VCONT.POSITION
+    out               => moduleout.VCONT.POSITION
   );
 
 END_FUNCTION_BLOCK

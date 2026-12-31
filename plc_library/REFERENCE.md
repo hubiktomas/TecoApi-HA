@@ -332,12 +332,12 @@ Proportional heating valve controller (`0..100%`) using clean last-writer-wins S
 ### `fb_HACHC0201FE`
 **File**: [`hardware/fb_HACHC0201FE.ST`](hardware/fb_HACHC0201FE.ST) · **Requires**: `entities/fb_HAValve`, `entities/fb_HASensorTemp`, CIB `TCIB_C_HC_0201F_E_IN`/`OUT` · **HA Entities**: Device grouping `valve` + `Internal temperature` + diagnostics
 
-Turnkey CIB wrapper for the Tecomat **C-HC-0201F-E** proportional stepper heating actuator.
+Minimalist turnkey CIB wrapper for the Tecomat **C-HC-0201F-E** proportional stepper heating actuator. Configure optional child settings or read telemetry directly via ST dot-access (e.g. `myValve.internalTemp.offset`, `myValve.valve.run`, `myValve.valve.currentPosition`).
 
 #### `VAR_INPUT`
 | Variable | Type | Default | Description |
 |---|---|---|---|
-| `name` | `STRING[48]` | `''` | Actuator device display name. |
+| `name` | `STRING[48]` | `''` | Actuator device display name (also seeds default child names when blank). |
 | `setPosition` | `REAL` | `50.0` | Target valve opening [`0..100%`] from `fb_HAHeatingManager.zoneOutPos[i]`. |
 | `modulein` | `TCIB_C_HC_0201F_E_IN` | — | CIB module input struct from IOConfigurator. |
 | `area` | `STRING[32]` | `''` | HA room / `suggested_area`. |
@@ -612,15 +612,18 @@ Password-protected, unlimited-size `TecoApi.pub` manifest server. Overcomes the 
 
 ## Additional Hardware-Specific Wrappers (`hardware/`)
 
+> **Minimalist Hardware Wrapper Pattern:** CIB hardware wrappers (`fb_HACHC0201FE`, `fb_HACJC0201B`, `fb_HAJalousieController`, `fb_HACIR0203M`, `fb_HACIT0200S`) only wire `modulein` / `moduleout` and device `name` / `area` without duplicating child FB pins. Configure child options (e.g. `cir.relay1.entityType := 'light';`, `blind.jalousie.upDwTime := T#45s;`) or read child outputs (`cir.button1.click`, `blind.jalousie.posit`) directly via Mosaic ST dot-access. Default child names/areas are populated automatically when blank (`IF child.name = '' THEN ...`), so custom overrides are preserved. When driving an `R_EDGE` child input via dot-access (e.g. `cir.relay1.relayToggle := btn.click;`), assign it unconditionally on every scan so rising/falling edges are always detected.
+
 ### `fb_HACJC0201B`
 **File**: [`hardware/fb_HACJC0201B.ST`](hardware/fb_HACJC0201B.ST) · **Requires**: `entities/fb_HAJalousie`, `entities/fb_HALocalButton`, CIB `TCIB_C_JC_0201B_IN`/`OUT` · **HA Entities**: Device grouping `cover` + `Block controls` `switch`
 
-Turnkey wrapper for the Tecomat **C-JC-0201B** blind/jalousie CIB actuator. Reads physical UP (`DI1`) and DOWN (`DI2`) wall buttons through zero-API `fb_HALocalButton` instances (keeping local blind switches out of `TecoApi.pub`) and drives `moduleout.DOs.DO1u` / `DO1d` via `fb_HAJalousie`.
+Minimalist turnkey wrapper for the Tecomat **C-JC-0201B** blind/jalousie CIB actuator. Reads physical UP (`DI1`) and DOWN (`DI2`) wall buttons through zero-API `fb_HALocalButton` instances (`buttonUp`, `buttonDw`) and drives `moduleout.DOs.DO1u` / `DO1d` via `jalousie` (`fb_HAJalousie`). Configure `upDwTime`, `rotTime`, `class`, `block`, or central commands directly on `myBlind.jalousie.*`.
 
 | Section | Variables |
 |---|---|
-| **`VAR_INPUT`** | `name : STRING[48]` · `area : STRING[32] := ''` · `class : STRING[16] := 'blind'` · `icon : STRING[32] := ''` · `upDwTime : TIME := T#70s` · `rotTime : TIME := T#0.5s` · `rotTimeUp/Dw : TIME := T#0s` · `pauseTime : TIME := T#1.0s` · `ctrTime : TIME := T#1.0s` · `pressTime : TIME := T#750ms` · `block : BOOL` · `stop/ctrUp/ctrDw : BOOL R_EDGE` · `modulein : TCIB_C_JC_0201B_IN` |
-| **`VAR_OUTPUT`** | `moduleout : TCIB_C_JC_0201B_OUT` · `posit : USINT` · `sig`, `sigUp`, `sigDw`, `upClick`, `upPress`, `dwClick`, `dwPress : BOOL` |
+| **`VAR_INPUT`** | `name : STRING[48]` · `area : STRING[32] := ''` · `modulein : TCIB_C_JC_0201B_IN` |
+| **`VAR_OUTPUT`** | `moduleout : TCIB_C_JC_0201B_OUT` |
+| **Child Sub-FBs (dot-access)** | `jalousie` (`fb_HAJalousie`), `buttonUp` (`fb_HALocalButton`, `DI1`), `buttonDw` (`fb_HALocalButton`, `DI2`) |
 | **`{PUBLIC_API}`** | `apiName`, `apiArea` + nested `jalousie.*` (15 vars from `fb_HAJalousie`; `0` vars from local buttons) |
 
 ---
@@ -628,12 +631,13 @@ Turnkey wrapper for the Tecomat **C-JC-0201B** blind/jalousie CIB actuator. Read
 ### `fb_HAJalousieController`
 **File**: [`hardware/fb_HAJalousieController.ST`](hardware/fb_HAJalousieController.ST) · **Requires**: `entities/fb_HAJalousie`, CIB `TCIB_C_JC_0201B_OUT` · **HA Entities**: Device grouping `cover` + `Block controls` `switch`
 
-Multi-switch blind controller that ORs up to **3 UP/DOWN wall switch pairs** (`upClick1..3`, `upPress1..3`, `dwClick1..3`, `dwPress1..3`, defaulting to `false` — 100% null-pointer safe, works with both `fb_HALocalButton` and `fb_HAButton`) into a single `fb_HAJalousie` and drives `moduleout.DOs.DO1u`/`DO1d` plus standalone `outUp`/`outDw`.
+Minimalist multi-switch blind controller that ORs up to **3 UP/DOWN wall switch pairs** (`upClick1..3`, `upPress1..3`, `dwClick1..3`, `dwPress1..3`, defaulting to `false` — 100% null-pointer safe, works with both `fb_HALocalButton` and `fb_HAButton`) into a single `jalousie` (`fb_HAJalousie`) and drives `moduleout.DOs.DO1u`/`DO1d`. Configure `upDwTime`, `rotTime`, `class`, `block`, or read `outUp`/`outDw`/`posit` directly on `myBlind.jalousie.*`.
 
 | Section | Variables |
 |---|---|
-| **`VAR_INPUT`** | `name`, `area`, `class`, `icon`, `upDwTime`, `rotTime`, `rotTimeUp/Dw`, `pauseTime`, `ctrTime`, `block`, `stop`, `ctrUp`, `ctrDw`, `upClick1..3`, `upPress1..3`, `dwClick1..3`, `dwPress1..3 : BOOL := false` |
-| **`VAR_OUTPUT`** | `moduleout : TCIB_C_JC_0201B_OUT` · `outUp`, `outDw`, `sig`, `sigUp`, `sigDw : BOOL` · `posit : USINT` |
+| **`VAR_INPUT`** | `name : STRING[48]` · `area : STRING[32] := ''` · `upClick1..3`, `upPress1..3`, `dwClick1..3`, `dwPress1..3 : BOOL := false` |
+| **`VAR_OUTPUT`** | `moduleout : TCIB_C_JC_0201B_OUT` |
+| **Child Sub-FB (dot-access)** | `jalousie` (`fb_HAJalousie`) |
 | **`{PUBLIC_API}`** | `apiName`, `apiArea` + nested `jalousie.*` (`fb_HAJalousie`) |
 
 ---
@@ -641,12 +645,13 @@ Multi-switch blind controller that ORs up to **3 UP/DOWN wall switch pairs** (`u
 ### `fb_HACIR0203M`
 **File**: [`hardware/fb_HACIR0203M.ST`](hardware/fb_HACIR0203M.ST) · **Requires**: `entities/fb_HAButton`, `entities/fb_HARelay`, CIB `TCIB_C_IR_0203M_IN`/`OUT` · **HA Entities**: Single HA device with 2 button `event`s (+ optional triggers) and 2 `switch`/`light` relays (+ pulse controls)
 
-Wrapper for the Tecomat **C-IR-0203M** universal I/O module (2× DI, 2× relay DO, 2× AI, 1× AO). Maps `DI1`/`DI2` to `fb_HAButton` and `DO1`/`DO2` to `fb_HARelay` (each configurable as `'switch'` or `'light'` with optional pulse timer), passes through `ai1`/`ai2` + validity flags, and writes `ao1` to `moduleout.AO1`.
+Minimalist wrapper for the Tecomat **C-IR-0203M** universal I/O module (2× DI, 2× relay DO, 2× AI, 1× AO). Maps `DI1`/`DI2` to `button1`/`button2` (`fb_HAButton`) and `relay1`/`relay2` (`fb_HARelay`) to `DO1`/`DO2`, passes through `ai1`/`ai2` + validity flags, and writes `ao1` to `moduleout.AO1`. Configure child names, types (`'light'`), pulse timers, or relay triggers directly on `myCIR.button1.*`, `myCIR.button2.*`, `myCIR.relay1.*`, `myCIR.relay2.*`.
 
 | Section | Variables |
 |---|---|
-| **`VAR_INPUT`** | `name`, `area`, `modulein : TCIB_C_IR_0203M_IN`, `pressTime := T#750ms`, `button1Name`, `button2Name`, `relay{1,2}Name`, `relay{1,2}Type := 'switch'`, `relay{1,2}Class := 'switch'`, `relay{1,2}Icon`, `relay{1,2}On/Off/Toggle/Reset (R_EDGE)`, `relay{1,2}PulseTime := T#0s`, `ao1 : REAL := 0.0` |
-| **`VAR_OUTPUT`** | `moduleout : TCIB_C_IR_0203M_OUT`, `button{1,2}Click`, `button{1,2}Press`, `relay{1,2}Out : BOOL`, `ai1`, `ai2 : REAL`, `ai1Valid`, `ai2Valid : BOOL` |
+| **`VAR_INPUT`** | `name : STRING[48]` · `area : STRING[32] := ''` · `modulein : TCIB_C_IR_0203M_IN` · `ao1 : REAL := 0.0` |
+| **`VAR_OUTPUT`** | `moduleout : TCIB_C_IR_0203M_OUT` · `ai1`, `ai2 : REAL` · `ai1Valid`, `ai2Valid : BOOL` |
+| **Child Sub-FBs (dot-access)** | `button1` (`DI1`), `button2` (`DI2`), `relay1` (`DO1`), `relay2` (`DO2`) |
 | **`{PUBLIC_API}`** | `apiName`, `apiArea` + nested `button1.*`, `button2.*`, `relay1.*`, `relay2.*` |
 
 ---
@@ -654,12 +659,13 @@ Wrapper for the Tecomat **C-IR-0203M** universal I/O module (2× DI, 2× relay D
 ### `fb_HACIT0200S`
 **File**: [`hardware/fb_HACIT0200S.ST`](hardware/fb_HACIT0200S.ST) · **Requires**: `entities/fb_HAButton`, CIB `TCIB_C_IT_0200S_IN` · **HA Entities**: Single HA device with button 1 (`DI1`) & button 2 (`DI2`) `event`s (+ optional virtual triggers)
 
-Wrapper for the Tecomat **C-IT-0200S** 2-input wall switch & analog input module. Exposes both push-buttons under one HA device and passes through `ai1`/`ai2` + validity flags for optional external `fb_HASensorTemp` / `fb_HASensor` wiring.
+Minimalist wrapper for the Tecomat **C-IT-0200S** 2-input wall switch & analog input module. Exposes `button1` (`DI1`) and `button2` (`DI2`) under one HA device and passes through `ai1`/`ai2` + validity flags for optional external `fb_HASensorTemp` / `fb_HASensor` wiring. Read clicks/presses or set custom names directly on `myCIT.button1.*` / `myCIT.button2.*`.
 
 | Section | Variables |
 |---|---|
-| **`VAR_INPUT`** | `name : STRING[48]`, `area : STRING[32] := ''`, `modulein : TCIB_C_IT_0200S_IN`, `pressTime : TIME := T#750ms`, `button1Name`, `button2Name : STRING[48] := ''` |
-| **`VAR_OUTPUT`** | `button1Click`, `button1Press`, `button2Click`, `button2Press : BOOL`, `ai1`, `ai2 : REAL`, `ai1Valid`, `ai2Valid : BOOL` |
+| **`VAR_INPUT`** | `name : STRING[48]` · `area : STRING[32] := ''` · `modulein : TCIB_C_IT_0200S_IN` |
+| **`VAR_OUTPUT`** | `ai1`, `ai2 : REAL` · `ai1Valid`, `ai2Valid : BOOL` |
+| **Child Sub-FBs (dot-access)** | `button1` (`DI1`), `button2` (`DI2`) |
 | **`{PUBLIC_API}`** | `apiName`, `apiArea` + nested `button1.*`, `button2.*` |
 
 ---

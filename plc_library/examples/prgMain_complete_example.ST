@@ -82,11 +82,11 @@
   );
 
   (* 4. Turnkey C-JC-0201B blind (local DI1/DI2 buttons use zero-API fb_HALocalButton) *)
+  blindKitchen.jalousie.class    := 'blind';
+  blindKitchen.jalousie.upDwTime := T#45s;
   blindKitchen(
     name      := 'Kitchen blind',
     area      := 'Kitchen',
-    class     := 'blind',
-    upDwTime  := T#45s,
     modulein  := cib_cjc_kitchen_IN,
     moduleout => cib_cjc_kitchen_OUT
   );
@@ -96,11 +96,11 @@
   btnTerraceDw1(in := di_terrace_dw1, name := 'Terrace dw 1');
   btnTerraceUp2(in := di_terrace_up2, name := 'Terrace up 2');
   btnTerraceDw2(in := di_terrace_dw2, name := 'Terrace dw 2');
+  blindTerrace.jalousie.class    := 'blind';
+  blindTerrace.jalousie.upDwTime := T#60s;
   blindTerrace(
     name      := 'Terrace blind',
     area      := 'Livingroom',
-    class     := 'blind',
-    upDwTime  := T#60s,
     upClick1  := btnTerraceUp1.click,
     upPress1  := btnTerraceUp1.press,
     dwClick1  := btnTerraceDw1.click,
@@ -112,23 +112,26 @@
     moduleout => cib_cjc_terrace_OUT
   );
 
-  (* 6. Multi-I/O CIB modules: C-IR-0203M (2x DI + 2x Relay) & C-IT-0200S (2x DI wall switch) *)
+  (* 6. Multi-I/O CIB modules: C-IR-0203M (2x DI + 2x Relay) & C-IT-0200S (2x DI wall switch)
+        Minimalist hardware wrappers: configure or wire child entities via direct ST dot-access *)
+  cirUtility.relay1.name        := 'Utility light';
+  cirUtility.relay1.entityType  := 'light';
+  cirUtility.relay1.relayToggle := cirUtility.button1.click;
+  cirUtility.relay2.name        := 'Exhaust fan';
+  cirUtility.relay2.pulseTime   := T#15m;
   cirUtility(
-    name        := 'Utility I/O',
-    area        := 'Utility',
-    modulein    := cib_cir_utility_IN,
-    relay1Name  := 'Utility light',
-    relay1Type  := 'light',
-    relay2Name  := 'Exhaust fan',
-    relay2PulseTime := T#15m,
-    moduleout   => cib_cir_utility_OUT
+    name      := 'Utility I/O',
+    area      := 'Utility',
+    modulein  := cib_cir_utility_IN,
+    moduleout => cib_cir_utility_OUT
   );
+
+  citBedroom.button1.name := 'Bedside 1';
+  citBedroom.button2.name := 'Bedside 2';
   citBedroom(
-    name        := 'Bedroom switch',
-    area        := 'Bedroom',
-    button1Name := 'Bedside 1',
-    button2Name := 'Bedside 2',
-    modulein    := cib_cit_bedroom_IN
+    name     := 'Bedroom switch',
+    area     := 'Bedroom',
+    modulein := cib_cit_bedroom_IN
   );
 
   (* 7. Motorized water shutoff valve *)
