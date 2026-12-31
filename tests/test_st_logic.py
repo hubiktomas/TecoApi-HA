@@ -102,6 +102,33 @@ class TestMosaicStLibrary(unittest.TestCase):
                 )
                 self.assertTrue(assigned, f"{path.name} never assigns VAR_OUTPUT {v}")
 
+            # IEC 61131-3 / Mosaic ST is case-insensitive: scalar vars must not shadow called functions
+            scalar_vars: dict[str, str] = {}
+            for sec_m in re.finditer(
+                r"\bVAR(?:_INPUT|_OUTPUT|_IN_OUT|_TEMP|\s+RETAIN)?\b(.*?)\bEND_VAR\b",
+                text,
+                flags=re.S | re.I,
+            ):
+                for decl_line in sec_m.group(1).splitlines():
+                    dm = re.match(
+                        r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\{[^}]*\})?\s*:\s*([A-Za-z_][A-Za-z0-9_]*)",
+                        decl_line,
+                    )
+                    if dm and dm.group(2).lower() in (
+                        "bool", "byte", "word", "dword", "sint", "usint", "int",
+                        "uint", "dint", "udint", "real", "lreal", "time", "string", "handle",
+                    ):
+                        scalar_vars[dm.group(1).lower()] = dm.group(1)
+            for call_m in re.finditer(r"(?<!\.)\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", body):
+                callee = call_m.group(1)
+                if callee.lower() in ("if", "elsif", "while", "for", "and", "or", "not", "xor"):
+                    continue
+                self.assertNotIn(
+                    callee.lower(),
+                    scalar_vars,
+                    f"{path.name}: scalar var '{scalar_vars.get(callee.lower())}' shadows call '{callee}(...)'",
+                )
+
         # Verify both universal entity layer and hardware wrapper layer are present
         self.assertTrue((PLC_LIB / "entities" / "fb_HALight.ST").exists())
         self.assertTrue((PLC_LIB / "hardware" / "fb_HACHC0201FE.ST").exists())

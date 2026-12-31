@@ -23,12 +23,12 @@ FUNCTION_BLOCK fb_HAManifest
     reload   : bool R_EDGE;                  (* optional rising edge to re-read file metadata and page 0 *)
   END_VAR
   VAR_OUTPUT
-    ready      : bool;  (* TRUE once TecoApi.pub was read and page 0 is loaded *)
-    error      : bool;  (* TRUE if TecoApi.pub could not be opened or is empty *)
-    lastErr    : udint; (* last FileLib error code from GetLastErr; 0 = OK *)
-    fileSize   : udint; (* total TecoApi.pub file size in bytes *)
-    totalPages : uint;  (* total number of 3,840-byte pages *)
-    loadedPage : uint;  (* page index currently loaded in apiChunks; 65535 = none *)
+    ready       : bool;  (* TRUE once TecoApi.pub was read and page 0 is loaded *)
+    error       : bool;  (* TRUE if TecoApi.pub could not be opened or is empty *)
+    lastErr     : udint; (* last FileLib error code from GetLastErr; 0 = OK *)
+    pubFileSize : udint; (* total TecoApi.pub file size in bytes *)
+    totalPages  : uint;  (* total number of 3,840-byte pages *)
+    loadedPage  : uint;  (* page index currently loaded in apiChunks; 65535 = none *)
   END_VAR
   VAR_IN_OUT
   END_VAR
@@ -196,12 +196,12 @@ FUNCTION_BLOCK fb_HAManifest
     _initialized := true;
   END_IF;
 
-  ready := _ready;
-  error := _error;
-  lastErr := _lastErr;
-  fileSize := _fileSize;
-  totalPages := _totalPages;
-  loadedPage := _loadedPage;
+  ready       := _ready;
+  error       := _error;
+  lastErr     := _lastErr;
+  pubFileSize := _fileSize;
+  totalPages  := _totalPages;
+  loadedPage  := _loadedPage;
 
   apiFileSize := _fileSize;
   apiPageSize := 3840;

@@ -590,7 +590,7 @@ Password-protected, unlimited-size `TecoApi.pub` manifest server. Overcomes the 
 | `ready` | `BOOL` | `TRUE` once `TecoApi.pub` was read and page `0` is loaded. |
 | `error` | `BOOL` | `TRUE` if `TecoApi.pub` could not be opened or is empty. |
 | `lastErr` | `UDINT` | Last `FileLib` error code from `GetLastErr()` (`0` = OK). |
-| `fileSize` | `UDINT` | Total `TecoApi.pub` file size in bytes. |
+| `pubFileSize` | `UDINT` | Total `TecoApi.pub` file size in bytes. |
 | `totalPages` | `UINT` | Total number of 3,840-byte pages. |
 | `loadedPage` | `UINT` | Page index currently loaded in `apiChunks` (`65535` = none). |
 
